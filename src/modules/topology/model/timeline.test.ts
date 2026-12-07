@@ -2,7 +2,15 @@ import { describe, expect, it } from "vitest";
 import { syntheticApi } from "@/modules/topology/fixtures/synthetic";
 import { buildInput, toFlow } from "./adapters";
 import { buildModel } from "./placement";
-import { countsOnce, OUTSIDE_KEY, siteSeries, tickStep } from "./timeline";
+import {
+  byteGridlines,
+  countsOnce,
+  logShare,
+  OUTSIDE_KEY,
+  rulerTicks,
+  siteSeries,
+  tickStep,
+} from "./timeline";
 import { buildSegments, minuteRange, Segment } from "./traffic";
 
 const NOW = Date.parse("2026-12-07T12:00:30Z");
@@ -79,5 +87,23 @@ describe("time strip series", () => {
     expect(tickStep(20)).toBe(5);
     expect(tickStep(8)).toBe(10);
     expect(tickStep(1)).toBe(60);
+  });
+
+  it("keeps small sites visible on the log scale", () => {
+    expect(logShare(0, 1e6)).toBe(0);
+    expect(logShare(1e6, 1e6)).toBe(1);
+    expect(logShare(2e3, 9e6)).toBeGreaterThan(0.4);
+    expect(logShare(5, 0)).toBe(0);
+    expect(byteGridlines(9e6)).toEqual([1e3, 1e6]);
+    expect(byteGridlines(500)).toEqual([]);
+  });
+
+  it("lays out ruler ticks like a tape measure", () => {
+    const t = rulerTicks(58, 70, 8, 10);
+    expect(t.map((x) => x.m)).toEqual([58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70]);
+    expect(t.filter((x) => x.size === "major").map((x) => x.m)).toEqual([60, 70]);
+    expect(t.filter((x) => x.size === "mid").map((x) => x.m)).toEqual([65]);
+    // too tight for every minute: only the 5-minute marks
+    expect(rulerTicks(58, 70, 3, 10).map((x) => x.m)).toEqual([60, 65, 70]);
   });
 });
