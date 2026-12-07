@@ -22,6 +22,8 @@ import { useGroups } from "@/contexts/GroupsProvider";
 import { usePermissions } from "@/contexts/PermissionsProvider";
 import { Account } from "@/interfaces/Account";
 import { LockedFeatureBadge } from "@/modules/billing/locked-feature/LockedFeatureBadge";
+import { isNetBirdCloud } from "@utils/netbird";
+import { TrafficEventCollectionSettings } from "@/cloud/traffic-events/custom/TrafficEventCollectionSettings";
 import useGroupHelper from "@/modules/groups/useGroupHelper";
 
 type Props = {
@@ -129,8 +131,10 @@ export const TrafficEventSetting = ({ account }: Props) => {
         <div className={"text-sm text-gray-400"}>
           Traffic events is an experimental feature. Functionality and behavior
           may evolve, including changes to how data is collected or reported.
-          Traffic events data retention is limited to 48 hours and capped at a
-          maximum of 50,000 events.{" "}
+          {/* [custom] self-hosted retention is a setting below */}
+          {isNetBirdCloud()
+            ? "Traffic events data retention is limited to 48 hours and capped at a maximum of 50,000 events."
+            : "Traffic events are stored by this management server for as long as set below."}{" "}
           <InlineLink href={TRAFFIC_EVENTS_DOC_LINK} target={"_blank"}>
             Learn more
             <ExternalLinkIcon size={12} />
@@ -201,6 +205,10 @@ export const TrafficEventSetting = ({ account }: Props) => {
                   <TrafficEventGroupsSetting account={account} />
                 )}
               </div>
+              {/* [custom] collection settings of the self-hosted receiver */}
+              {!isNetBirdCloud() && (
+                <TrafficEventCollectionSettings account={account} />
+              )}
             </div>
           </div>
         </LockedFeatureBadge>

@@ -11,6 +11,13 @@ export interface Account {
       network_traffic_logs_enabled: boolean;
       network_traffic_packet_counter_enabled: boolean;
       network_traffic_logs_groups: string[];
+      // [custom] traffic event settings persisted by the modified management server
+      network_traffic_interval_seconds?: number;
+      network_traffic_icmp_until?: string;
+      network_traffic_dns_enabled?: boolean;
+      network_traffic_exit_node_enabled?: boolean;
+      network_traffic_retention_days?: number;
+      network_traffic_rollup_days?: number;
     };
     peer_login_expiration_enabled: boolean;
     peer_expose_enabled?: boolean;
