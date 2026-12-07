@@ -22,6 +22,7 @@ import { LayersIcon, MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import * as React from "react";
 import { useTheme } from "@/contexts/ThemeProvider";
 import { canvasBackground, canvasDotColor } from "@/modules/control-center/utils/canvas-theme";
+import { TopologyLegend } from "@/modules/topology/components/TopologyLegend";
 import { TOPO_EDGE_TYPES } from "./components/TopoEdges";
 import { TopologyPanel } from "./components/TopologyPanel";
 import { KIND_LABEL, TopologySelector } from "./components/TopologySelector";
@@ -280,7 +281,7 @@ export function TopologyView({ input, flows, header, liveHint, live, onLiveChang
         source: l.a,
         target: l.b,
         type: "topoLeg",
-        data: { label: l.label, live: l.live, kind: l.kind ?? (pick?.t === "pol" ? "policy" : undefined) },
+        data: { label: l.label, live: l.live, unseen: l.unseen, kind: l.kind ?? (pick?.t === "pol" ? "policy" : undefined) },
         selectable: false,
         zIndex: 5,
       });
@@ -442,6 +443,8 @@ export function TopologyView({ input, flows, header, liveHint, live, onLiveChang
           </button>
         </div>
       </div>
+
+      <TopologyLegend pick={pick?.t ?? null} quiet={!!quiet} />
 
       {/* zoom */}
       <div className={"absolute bottom-4 left-4 z-10 flex flex-col overflow-hidden rounded-md border border-nb-gray-800 bg-nb-gray-920"}>

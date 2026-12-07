@@ -8,32 +8,42 @@ import { edgeDuration, edgeWidth, TrafficEdge } from "@/modules/topology/model/t
 
 type Box = { x: number; y: number; w: number; h: number };
 
-export function curve(A: Box, B: Box): [string, number, number] {
+export type Curve = [d: string, labelX: number, labelY: number, arrowX: number, arrowY: number, arrowDeg: number];
+
+/** Cubic from A to B (side or top/bottom anchors) plus label point and a mid-curve arrow pointing A → B. */
+export function curve(A: Box, B: Box): Curve {
   const acx = A.x + A.w / 2;
   const acy = A.y + A.h / 2;
   const bcx = B.x + B.w / 2;
   const bcy = B.y + B.h / 2;
+  let p0: [number, number], c1: [number, number], c2: [number, number], p1: [number, number];
   if (Math.abs(bcy - acy) > 70 && Math.abs(bcx - acx) < 300) {
     const dn = bcy > acy;
     const y1 = dn ? A.y + A.h : A.y;
     const y2 = dn ? B.y : B.y + B.h;
     const dy = Math.max(30, Math.abs(y2 - y1) / 2);
-    return [
-      `M${acx},${y1} C${acx},${dn ? y1 + dy : y1 - dy} ${bcx},${dn ? y2 - dy : y2 + dy} ${bcx},${y2}`,
-      (acx + bcx) / 2,
-      (y1 + y2) / 2,
-    ];
+    p0 = [acx, y1]; c1 = [acx, dn ? y1 + dy : y1 - dy]; c2 = [bcx, dn ? y2 - dy : y2 + dy]; p1 = [bcx, y2];
+  } else {
+    const right = bcx >= acx;
+    const x1 = right ? A.x + A.w : A.x;
+    const x2 = right ? B.x : B.x + B.w;
+    const dx = Math.max(50, Math.abs(x2 - x1) / 2);
+    p0 = [x1, acy]; c1 = [right ? x1 + dx : x1 - dx, acy]; c2 = [right ? x2 - dx : x2 + dx, bcy]; p1 = [x2, bcy];
   }
-  const right = bcx >= acx;
-  const x1 = right ? A.x + A.w : A.x;
-  const x2 = right ? B.x : B.x + B.w;
-  const dx = Math.max(50, Math.abs(x2 - x1) / 2);
-  return [
-    `M${x1},${acy} C${right ? x1 + dx : x1 - dx},${acy} ${right ? x2 - dx : x2 + dx},${bcy} ${x2},${bcy}`,
-    (x1 + x2) / 2,
-    (acy + bcy) / 2,
-  ];
+  const d = `M${p0[0]},${p0[1]} C${c1[0]},${c1[1]} ${c2[0]},${c2[1]} ${p1[0]},${p1[1]}`;
+  // point and tangent of the cubic at t = 0.5
+  const ax = (p0[0] + 3 * c1[0] + 3 * c2[0] + p1[0]) / 8;
+  const ay = (p0[1] + 3 * c1[1] + 3 * c2[1] + p1[1]) / 8;
+  const tx = p1[0] + c2[0] - c1[0] - p0[0];
+  const ty = p1[1] + c2[1] - c1[1] - p0[1];
+  const deg = (Math.atan2(ty, tx) * 180) / Math.PI;
+  return [d, (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, ax, ay, deg];
 }
+
+/** Small chevron at the middle of an edge, pointing from the side that started the connection. */
+export const Arrow = ({ x, y, deg, className }: { x: number; y: number; deg: number; className: string }) => (
+  <path d={"M-4.5,-4 L2.5,0 L-4.5,4"} transform={`translate(${x},${y}) rotate(${deg})`} className={className} />
+);
 
 function useBoxes(source: string, target: string): [Box, Box] | null {
   const a = useInternalNode(source);
@@ -53,8 +63,9 @@ export type TrafficEdgeData = { edge: TrafficEdge; dim: boolean; paused: boolean
 export const TrafficEdgeView = ({ source, target, data }: EdgeProps & { data: TrafficEdgeData }) => {
   const boxes = useBoxes(source, target);
   if (!boxes) return null;
-  const [d] = curve(boxes[0], boxes[1]);
+  const [d, , , ax, ay, deg] = curve(boxes[0], boxes[1]);
   const e = data.edge;
+  const tone = cn(e.quiet && "quiet", e.drops > 0 && e.conns === 0 && "blocked", data.dim && "dim");
   return (
     <>
       <path
@@ -69,21 +80,26 @@ export const TrafficEdgeView = ({ source, target, data }: EdgeProps & { data: Tr
         strokeWidth={edgeWidth(e.bytes).toFixed(1)}
         style={{ ["--d" as string]: `${edgeDuration(e.conns).toFixed(2)}s` }}
       />
+      <Arrow x={ax} y={ay} deg={deg} className={cn("topo-edge base arrow", tone)} />
       <path d={d} fill={"none"} stroke={"transparent"} strokeWidth={14} className={"react-flow__edge-interaction"} />
     </>
   );
 };
 
-export type LegEdgeData = { label: string; live: boolean; kind?: "entry" | "policy" };
+export type LegEdgeData = { label: string; live: boolean; kind?: "entry" | "policy"; unseen?: boolean };
 
 export const LegEdgeView = ({ source, target, data }: EdgeProps & { data: LegEdgeData }) => {
   const boxes = useBoxes(source, target);
   if (!boxes) return null;
-  const [d, mx, my] = curve(boxes[0], boxes[1]);
+  const [d, mx, my, ax, ay, deg] = curve(boxes[0], boxes[1]);
   const label = data.label.length > 34 ? `${data.label.slice(0, 33)}…` : data.label;
+  const tone = cn(data.kind, !data.live && "idle", data.unseen && "unseen");
   return (
     <>
-      <path d={d} className={cn("topo-leg", data.kind, !data.live && "idle")} />
+      <path d={d} className={cn("topo-leg", data.kind, !data.live && "idle", data.unseen && "unseen")}>
+        {data.unseen && <title>Outside the NetBird tunnel – never visible in traffic events, so it can&apos;t show live traffic</title>}
+      </path>
+      <Arrow x={ax} y={ay} deg={deg} className={cn("topo-leg arrow", tone)} />
       {label && (
         <text x={mx} y={my - 6} textAnchor={"middle"} className={cn("topo-leg-label", data.kind)}>
           {label}

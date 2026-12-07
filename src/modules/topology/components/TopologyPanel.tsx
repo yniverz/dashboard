@@ -369,11 +369,14 @@ function renderContent(
                   <Access s={s} />
                 </>
               }
-              meta={s.tg
-                .filter((t) => t.node === n.id || n.kind === "proxy")
-                .map((t) => `:${t.port}${t.path !== "/" ? ` ${t.path}` : ""}`)
-                .slice(0, 3)
-                .join(", ")}
+              meta={
+                s.tg
+                  .filter((t) => t.node === n.id || n.kind === "proxy")
+                  .map((t) => `${n.kind === "internet" ? t.host : ""}:${t.port}${t.path !== "/" ? ` ${t.path}` : ""}`)
+                  .slice(0, 3)
+                  .join(", ") +
+                (n.kind === "internet" ? " · direct upstream, outside the tunnel – never in traffic data" : "")
+              }
               right={ctx.live[s.domain] ? formatBytes(ctx.live[s.domain]) : ""}
               onClick={() => onPick({ t: "svc", id: s.id })}
             />
