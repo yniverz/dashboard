@@ -5,10 +5,12 @@ import {
 } from "@components/select/SelectDropdown";
 import {
   FolderGit2,
+  MapIcon,
   MonitorSmartphoneIcon,
   NetworkIcon,
   UsersIcon,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import * as React from "react";
 import { useAgentNetworkMode } from "@/modules/agent-network/useAgentNetworkMode";
 import { useCloseOnCanvasClick } from "@/modules/control-center/hooks/useCloseOnCanvasClick";
@@ -20,13 +22,28 @@ export enum FlowView {
   USERS = "users",
 }
 
+// [custom] The topology view is a separate page (src/modules/topology), not a
+// canvas view, so it is not part of FlowView.
+export const TOPOLOGY_VIEW = "topology";
+export const TOPOLOGY_PATH = "/control-center/topology";
+
 type Props = {
-  value?: FlowView;
+  value?: FlowView | typeof TOPOLOGY_VIEW;
   onChange?: (value: FlowView) => void;
 };
 
-export const FlowSelector = ({ value, onChange }: Props) => {
+export const FlowSelector = ({ value, onChange: onViewChange }: Props) => {
   const { only: agentNetworkOnly } = useAgentNetworkMode();
+  // [custom] the topology view is its own page; every other view stays here
+  const router = useRouter();
+  const onChange = (v: string) => {
+    if (v === TOPOLOGY_VIEW) {
+      if (value !== TOPOLOGY_VIEW) router.push(TOPOLOGY_PATH);
+      return;
+    }
+    onViewChange?.(v as FlowView);
+  };
+
 
   // Controlled so a canvas click closes it: the ReactFlow pane's
   // stopPropagation hides the click from Radix's outside-detection.
@@ -45,6 +62,11 @@ export const FlowSelector = ({ value, onChange }: Props) => {
         label: "Networks",
         icon: NetworkIcon,
       });
+      options.push({
+        value: TOPOLOGY_VIEW,
+        label: "Topology",
+        icon: MapIcon,
+      });
     }
     return options;
   }, [agentNetworkOnly]);
@@ -55,7 +77,7 @@ export const FlowSelector = ({ value, onChange }: Props) => {
         <SelectDropdown
           variant={"secondary"}
           value={value ?? ""}
-          onChange={(v) => onChange?.(v as FlowView)}
+          onChange={onChange}
           options={selectOptions}
           open={selectOpen}
           onOpenChange={setSelectOpen}
@@ -69,7 +91,7 @@ export const FlowSelector = ({ value, onChange }: Props) => {
       <div className={"hidden lg:block"}>
         <SegmentedTabs
           value={value}
-          onChange={(v) => onChange?.(v as FlowView)}
+          onChange={onChange}
         >
           <SegmentedTabs.List
             className={
@@ -110,6 +132,16 @@ export const FlowSelector = ({ value, onChange }: Props) => {
               >
                 <NetworkIcon size={12} />
                 Networks
+              </SegmentedTabs.Trigger>
+            )}
+            {!agentNetworkOnly && (
+              <SegmentedTabs.Trigger
+                value={TOPOLOGY_VIEW}
+                className={"text-xs px-3 py-[0.45rem]"}
+                data-testid={"cc-flow-topology"}
+              >
+                <MapIcon size={12} />
+                Topology
               </SegmentedTabs.Trigger>
             )}
           </SegmentedTabs.List>
