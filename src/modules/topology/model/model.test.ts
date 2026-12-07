@@ -3,7 +3,7 @@ import { syntheticApi } from "@/modules/topology/fixtures/synthetic";
 import { buildInput, toFlow } from "./adapters";
 import { cidr, inCidr, splitAddress } from "./ip";
 import { computeLayout } from "./layout";
-import { buildModel, INTERNET, lanNodeId, placementSummary, proxyNodeId, resNodeId } from "./placement";
+import { buildModel, currentProxyPeers, INTERNET, lanNodeId, placementSummary, proxyNodeId, resNodeId } from "./placement";
 import {
   buildServices,
   filterItems,
@@ -214,5 +214,26 @@ describe("stream parsing", () => {
     expect(parseSseBlock(": ping")).toEqual([]);
     expect(parseSseBlock(`event: other\ndata: ${ev}`)).toEqual([]);
     expect(parseSseBlock("event: traffic\ndata: {broken")).toEqual([]);
+  });
+});
+
+describe("current proxy peers", () => {
+  const pp = (id: string, cluster: string, addr: string, connected: boolean) => ({
+    id, cluster, connected, connection_ip: "198.51.100.7", network_addresses: [`${addr}/24`, "172.17.0.1/16"],
+  });
+  it("keeps the connected peer per cluster and host, else the newest", () => {
+    const list = [
+      pp("a1", "lab.proxy.example", "192.168.50.25", false), // stale instance 1
+      pp("a3", "lab.proxy.example", "192.168.50.25", true), //  current instance 1
+      pp("a2", "lab.proxy.example", "192.168.50.54", false), // stale instance 2
+      pp("a4", "lab.proxy.example", "192.168.50.54", true), //  current instance 2
+      pp("b1", "branch.proxy.example", "10.30.1.16", false), // only one, offline: kept (newest)
+      pp("b0", "branch.proxy.example", "10.30.1.16", false),
+    ];
+    expect(currentProxyPeers(list).map((x) => x.id).sort()).toEqual(["a3", "a4", "b1"]);
+  });
+  it("keeps a single-address proxy (docker-internal) as its own host", () => {
+    const one = [{ id: "c1", cluster: "office.proxy.example", connected: true, network_addresses: ["172.30.0.4/24"] }];
+    expect(currentProxyPeers(one)).toHaveLength(1);
   });
 });

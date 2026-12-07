@@ -238,10 +238,13 @@ export function buildModel(input: TopologyInput): TopoModel {
     return hits.length === 1 ? hits[0] : null;
   };
 
-  for (const x of input.proxyPeers) {
+  // Every proxy restart registers a new hidden peer; the old one lingers until management removes it.
+  // One node per cluster + host: the connected peer, else the newest (IDs are time-ordered xids).
+  const proxyPeers = currentProxyPeers(input.proxyPeers);
+  for (const x of proxyPeers) {
     const addrs = hostAddrs(x.network_addresses);
     const id = proxyNodeId(x.id);
-    const same = input.proxyPeers.filter((y) => y.cluster === x.cluster);
+    const same = proxyPeers.filter((y) => y.cluster === x.cluster);
     const num = same.length > 1 ? ` #${same.indexOf(x) + 1}` : "";
     let pl = placeEntity(sites, resByIp, { conn: x.connection_ip, addrs });
     let sameHostOf: string | undefined;
@@ -363,4 +366,17 @@ export function placementSummary(model: TopoModel) {
     unplaced: all.filter((n) => (n.kind === "peer" || n.kind === "proxy") && !n.siteId),
     weak: all.filter((n) => n.strength === "weak"),
   };
+}
+
+/** Hidden proxy peers that stand for a running proxy: per cluster and host, the connected one, else the newest. */
+export function currentProxyPeers<T extends { id: string; cluster: string; connected?: boolean; connection_ip?: string; network_addresses: string[] }>(list: T[]): T[] {
+  const hostKey = (x: T) =>
+    x.network_addresses.map((a) => a.split("/")[0]).filter((a) => !/^172\.1[7-9]\.|^172\.2\d\.|^172\.3[01]\./.test(a) || x.network_addresses.length === 1).sort().join(",") || x.connection_ip || x.id;
+  const best = new Map<string, T>();
+  for (const x of list) {
+    const k = x.cluster + "|" + hostKey(x);
+    const o = best.get(k);
+    if (!o || (!!x.connected && !o.connected) || (!!x.connected === !!o.connected && x.id > o.id)) best.set(k, x);
+  }
+  return list.filter((x) => best.get(x.cluster + "|" + hostKey(x)) === x);
 }

@@ -78,7 +78,7 @@ export function computeLayout(
       if (res.length) {
         y += 10;
         const ly = y;
-        y += out ? 0 : 22;
+        y += out ? 0 : 30; // room for the LAN label
         const rc = Math.max(1, Math.floor((w - PAD * 2 + GAP) / (RES_W + GAP)));
         const rw = Math.floor((w - PAD * 2 - (rc - 1) * GAP) / rc);
         res.forEach((n, i) =>

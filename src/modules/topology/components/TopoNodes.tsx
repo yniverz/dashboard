@@ -45,10 +45,10 @@ export type LanNodeData = { label: string };
 export const LanNode = ({ data }: NodeProps & { data: LanNodeData }) => (
   <div
     className={
-      "h-full w-full rounded-[10px] border border-dashed border-nb-gray-850 bg-nb-gray-900/[0.04] px-2.5 pt-1"
+      "h-full w-full rounded-[10px] border border-dashed border-nb-gray-850 bg-nb-gray-900/[0.04] px-2.5 pt-2"
     }
   >
-    <span className={"text-[10px] tracking-wider text-nb-gray-500 uppercase"}>{data.label}</span>
+    <div className={"truncate text-[10px] leading-none tracking-wider text-nb-gray-500 uppercase"}>{data.label}</div>
   </div>
 );
 
