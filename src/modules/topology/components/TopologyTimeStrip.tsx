@@ -21,8 +21,11 @@ export const STRIP_HEIGHT = 128;
 const PLOT_H = 62;
 const PLOT_TOP = 10;
 const AXIS_H = 24;
-/** Width of the faded tape ends. */
-const FADE = 72;
+/** Width of the faded tape ends: 72 px on small screens, growing with the tape (12 %) up to 220 px. */
+const FADE_MIN = 72;
+const FADE_SHARE = 0.12;
+const FADE_MAX = 220;
+const fadeWidth = (w: number) => Math.min(FADE_MAX, Math.max(FADE_MIN, w * FADE_SHARE));
 const SNAP = "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)";
 
 type Props = {
@@ -243,7 +246,7 @@ export function TopologyTimeStrip({
   const range = `${tf((shown - W + 1) * 60000)}–${tf((shown + 1) * 60000)}`;
   const atLive = gestureEnd === null ? live : gestureEnd >= newest;
   const grid = byteGridlines(max);
-  const fadeStop = width ? Math.min(0.45, FADE / width) : 0;
+  const fadeStop = width ? Math.min(0.45, fadeWidth(width) / width) : 0;
   const bandL = cx - (W * ppm) / 2;
   const bandR = cx + (W * ppm) / 2;
 
