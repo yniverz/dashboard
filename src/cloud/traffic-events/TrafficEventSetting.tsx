@@ -8,6 +8,7 @@ import { PeerGroupSelector } from "@components/PeerGroupSelector";
 import { useHasChanges } from "@hooks/useHasChanges";
 import { useApiCall } from "@utils/api";
 import { cn } from "@utils/helpers";
+import { isNetBirdCloud } from "@utils/netbird";
 import {
   ArrowLeftRightIcon,
   ExternalLinkIcon,
@@ -17,13 +18,12 @@ import * as React from "react";
 import { useState } from "react";
 import Skeleton from "react-loading-skeleton";
 import { useSWRConfig } from "swr";
+import { TrafficEventCollectionSettings } from "@/cloud/traffic-events/custom/TrafficEventCollectionSettings";
 import { useDialog } from "@/contexts/DialogProvider";
 import { useGroups } from "@/contexts/GroupsProvider";
 import { usePermissions } from "@/contexts/PermissionsProvider";
 import { Account } from "@/interfaces/Account";
 import { LockedFeatureBadge } from "@/modules/billing/locked-feature/LockedFeatureBadge";
-import { isNetBirdCloud } from "@utils/netbird";
-import { TrafficEventCollectionSettings } from "@/cloud/traffic-events/custom/TrafficEventCollectionSettings";
 import useGroupHelper from "@/modules/groups/useGroupHelper";
 
 type Props = {
