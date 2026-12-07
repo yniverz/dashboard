@@ -371,8 +371,26 @@ export function TopologyView({ input, flows, header, liveHint, live, onLiveChang
       <div className={"pointer-events-none absolute left-0 right-0 top-0 z-10 p-3 md:px-6 md:py-4"}>
         <div className={"pointer-events-auto flex flex-wrap items-center gap-3 text-sm"}>
           {header}
-          <TopologySelector items={items} value={pick} label={pickLabel} onChange={choosePick} />
-          <button
+          {/* time controls first: their width never changes, so scrubbing can't reflow the toolbar */}
+          <div className={"flex h-[40px] shrink-0 items-center gap-3 rounded-md border border-nb-gray-800 bg-nb-gray-920 px-3 text-nb-gray-400"}>
+            <span className={"text-xs"}>Window</span>
+            <b className={"text-xs font-semibold tabular-nums text-nb-gray-100"} data-testid={"topo-window"}>
+              {tf((end - WINDOW_MINUTES + 1) * 60000)}–{tf((end + 1) * 60000)}
+            </b>
+            <Slider
+              className={"w-[150px]"}
+              min={oldest}
+              max={newest}
+              step={1}
+              value={[end]}
+              onValueChange={([v]) => {
+                setPos(v);
+                onLiveChange(v >= newest);
+              }}
+              aria-label={"Replay position"}
+            />
+          </div>
+<button
             type={"button"}
             onClick={() => {
               onLiveChange(!live);
@@ -380,17 +398,20 @@ export function TopologyView({ input, flows, header, liveHint, live, onLiveChang
             }}
             data-testid={"topo-live"}
             className={cn(
-              "flex h-[40px] items-center gap-2 rounded-md border border-nb-gray-800 bg-nb-gray-920 px-3 text-nb-gray-200",
+              "flex h-[40px] w-[132px] shrink-0 items-center gap-2 rounded-md border border-nb-gray-800 bg-nb-gray-920 px-3 text-nb-gray-200",
               !live && "opacity-60",
             )}
             title={liveHint}
           >
             <span className={cn("h-2 w-2 rounded-full", live ? "topo-pulse bg-green-500" : "bg-nb-gray-500")} />
             {live ? "Live traffic" : "Replay"}
-            {liveHint && <span className={"text-[11px] text-nb-gray-400"}>{liveHint}</span>}
           </button>
-          <div className={"flex h-[40px] items-center gap-2 rounded-md border border-nb-gray-800 bg-nb-gray-920 pl-3 text-nb-gray-300"}>
-            <span className={"whitespace-nowrap text-xs"}>Quiet group</span>
+          <TopologySelector items={items} value={pick} label={pickLabel} onChange={choosePick} />
+                    <div
+            className={"flex h-[40px] items-center gap-2 rounded-md border border-nb-gray-800 bg-nb-gray-920 pl-3 text-nb-gray-300"}
+            title={"Traffic started by peers of this group is drawn grey and faded – e.g. a monitoring group – so the rest stands out."}
+          >
+            <span className={"whitespace-nowrap text-xs"}>Dim traffic from</span>
             <div className={"min-w-[130px]"}>
               <SelectDropdown
                 value={quiet || "none"}
@@ -419,24 +440,6 @@ export function TopologyView({ input, flows, header, liveHint, live, onLiveChang
             <LayersIcon size={14} />
             Resources {showResources ? "shown" : "hidden"}
           </button>
-          <div className={"flex h-[40px] items-center gap-3 rounded-md border border-nb-gray-800 bg-nb-gray-920 px-3 text-nb-gray-400"}>
-            <span className={"text-xs"}>Window</span>
-            <b className={"text-xs font-semibold tabular-nums text-nb-gray-100"} data-testid={"topo-window"}>
-              {tf((end - WINDOW_MINUTES + 1) * 60000)}–{tf((end + 1) * 60000)}
-            </b>
-            <Slider
-              className={"w-[150px]"}
-              min={oldest}
-              max={newest}
-              step={1}
-              value={[end]}
-              onValueChange={([v]) => {
-                setPos(v);
-                onLiveChange(v >= newest);
-              }}
-              aria-label={"Replay position"}
-            />
-          </div>
         </div>
       </div>
 
