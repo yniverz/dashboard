@@ -40,6 +40,8 @@ type Props = {
   node: string | null;
   onPick: (p: Pick | null) => void;
   onClose: () => void;
+  /** Distance from the bottom edge in px (room for the time strip). */
+  bottom?: number;
 };
 
 const H3 = ({ children }: { children: React.ReactNode }) => (
@@ -104,7 +106,14 @@ const Access = ({ s }: { s: ServiceView }) => (
   </span>
 );
 
-export function TopologyPanel({ ctx, pick, node, onPick, onClose }: Props) {
+export function TopologyPanel({
+  ctx,
+  pick,
+  node,
+  onPick,
+  onClose,
+  bottom = 16,
+}: Props) {
   const content = renderContent(ctx, pick, node, onPick);
   const open = !!content;
   // Same entry as the Control Center's side panels: mount hidden, then slide/fade in on the next
@@ -128,10 +137,11 @@ export function TopologyPanel({ ctx, pick, node, onPick, onClose }: Props) {
   return (
     <div
       className={cn(
-        "absolute bottom-4 right-4 top-[76px] z-10 w-[340px] overflow-y-auto rounded-xl border border-nb-gray-800 bg-nb-gray-940 px-4 py-3.5 shadow-xl",
+        "absolute right-4 top-[76px] z-10 w-[340px] overflow-y-auto rounded-xl border border-nb-gray-800 bg-nb-gray-940 px-4 py-3.5 shadow-xl",
         "transition-[opacity,transform] duration-300 ease-out will-change-transform",
         entered ? "translate-x-0 opacity-100" : "translate-x-12 opacity-0",
       )}
+      style={{ bottom }}
       data-testid={"topo-panel"}
     >
       <button

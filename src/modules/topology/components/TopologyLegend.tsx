@@ -6,6 +6,8 @@ import React from "react";
 type Props = {
   pick: "svc" | "pol" | "grp" | "peer" | "net" | null;
   quiet: boolean;
+  /** Distance from the bottom edge in px (room for the time strip). */
+  bottom?: number;
 };
 
 const Line = ({
@@ -38,7 +40,7 @@ const Ring = ({ color }: { color: string }) => (
   />
 );
 
-export function TopologyLegend({ pick, quiet }: Props) {
+export function TopologyLegend({ pick, quiet, bottom = 16 }: Props) {
   const [open, setOpen] = React.useState(false); // collapsed by default (user 2026-12-07)
   const items: [React.ReactNode, string][] = [
     [
@@ -110,8 +112,9 @@ export function TopologyLegend({ pick, quiet }: Props) {
   return (
     <div
       className={
-        "absolute bottom-4 left-[60px] z-10 max-w-[360px] rounded-md border border-nb-gray-800 bg-nb-gray-920 text-[11.5px] text-nb-gray-300"
+        "absolute left-[60px] z-10 max-w-[360px] rounded-md border border-nb-gray-800 bg-nb-gray-920 text-[11.5px] text-nb-gray-300"
       }
+      style={{ bottom }}
     >
       <button
         type={"button"}
