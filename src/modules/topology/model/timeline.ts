@@ -87,3 +87,37 @@ export function tickStep(pxPerMinute: number, minPx = 56): number {
     if (s * pxPerMinute >= minPx) return s;
   return 60;
 }
+
+/**
+ * Log scale for bytes (0 → 0, max → 1), so a site with a few kB stays visible
+ * next to one with many MB.
+ */
+export const logShare = (v: number, max: number) =>
+  v <= 0 || max <= 0 ? 0 : Math.log10(1 + v) / Math.log10(1 + max);
+
+/** Reference lines for the log scale: 1 kB, 1 MB, 1 GB … up to max. */
+export function byteGridlines(max: number): number[] {
+  const out: number[] = [];
+  for (let v = 1e3; v <= max; v *= 1e3) out.push(v);
+  return out;
+}
+
+/**
+ * Tape-measure ticks for the minutes [from, to]: every minute a minor tick
+ * (when there is room), every 5 minutes a medium one, every `step` a label.
+ */
+export function rulerTicks(
+  from: number,
+  to: number,
+  pxPerMinute: number,
+  step: number,
+): { m: number; size: "minor" | "mid" | "major" }[] {
+  const out: { m: number; size: "minor" | "mid" | "major" }[] = [];
+  const every = pxPerMinute >= 5 ? 1 : 5;
+  for (let m = Math.ceil(from / every) * every; m <= to; m += every)
+    out.push({
+      m,
+      size: m % step === 0 ? "major" : m % 5 === 0 ? "mid" : "minor",
+    });
+  return out;
+}
