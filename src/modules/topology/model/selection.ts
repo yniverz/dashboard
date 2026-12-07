@@ -121,6 +121,8 @@ export type Leg = {
   label: string;
   live: boolean;
   kind?: "entry" | "policy";
+  /** Declared but never visible in traffic events (public clients, direct upstream). */
+  unseen?: boolean;
 };
 
 function uniqLegs(legs: Leg[]): Leg[] {
@@ -134,6 +136,7 @@ function uniqLegs(legs: Leg[]): Leg[] {
         o.label += (o.label ? ", " : "") + l.label;
       o.live = o.live || l.live;
       o.kind = o.kind ?? l.kind;
+      o.unseen = !!o.unseen && !!l.unseen;
     }
   }
   return Array.from(m.values());
@@ -157,7 +160,7 @@ export function servicePath(
     for (const p of s.proxies) {
       const host = model.nodes[p]?.sameHostOf ?? p;
       if (!s.private)
-        legs.push({ a: INTERNET, b: p, label: s.sso ? "public · SSO" : "public", live: false, kind: "entry" });
+        legs.push({ a: INTERNET, b: p, label: s.sso ? "public · SSO" : "public", live: false, kind: "entry", unseen: true });
       const seen = new Set<string>();
       for (const x of segs) {
         if (!inWindow(x, w) || x.b !== host || x.a === p) continue;
@@ -174,7 +177,7 @@ export function servicePath(
     const label = `${t.protocol || ""} :${t.port}`.trim();
     for (const p of s.proxies) {
       if (t.direct) {
-        legs.push({ a: p, b: tn, label: `direct ${t.host}:${t.port}`, live: false });
+        legs.push({ a: p, b: tn, label: `direct ${t.host}:${t.port}`, live: false, unseen: true });
         continue;
       }
       const tSite: string | null = model.nodes[tn]?.siteId ?? null;

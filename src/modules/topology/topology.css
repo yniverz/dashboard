@@ -47,6 +47,11 @@
   stroke-dasharray: 3 5;
   opacity: 0.8;
 }
+.topo-leg.unseen {
+  animation: none;
+  stroke-dasharray: 2 7;
+  opacity: 0.6;
+}
 .topo-leg.policy {
   stroke: var(--topo-policy);
 }
@@ -66,6 +71,17 @@
 }
 .topo-leg-label.entry {
   fill: var(--topo-entry);
+}
+.topo-edge.arrow,
+.topo-leg.arrow {
+  stroke-dasharray: none;
+  animation: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  fill: none;
+}
+.topo-leg.arrow.unseen {
+  opacity: 0.8;
 }
 @keyframes topo-flow {
   to {
