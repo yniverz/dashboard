@@ -1,0 +1,165 @@
+name: Custom dashboard image
+
+# Builds the dashboard image of this fork and pushes it to ghcr.io.
+#
+# Trigger: push a tag
+#   custom-<upstream version>-<n>          e.g. custom-2.100.0-1
+#     -> ghcr.io/<owner>/dashboard:<version>-<n> (immutable) and :<version> (newest build of that version)
+#   custom-<upstream version>-<label>.<n>  e.g. custom-2.100.0-topo.1   (trial build)
+#     -> ghcr.io/<owner>/dashboard:<version>-<label>.<n> only; the :<version> tag is left alone
+# The tagged commit must be based on the upstream release tag v<upstream version>.
+#
+# Tags never start with "v" and the branch is not main, so none of the upstream
+# workflows are triggered by it (they are disabled in this fork as well).
+
+on:
+  push:
+    tags:
+      - "custom-*"
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: custom-dashboard-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository != 'netbirdio/dashboard'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Parse tag
+        id: tag
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF_NAME" =~ ^custom-([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)$ ]]; then
+            moving=true
+          elif [[ "$REF_NAME" =~ ^custom-([0-9]+\.[0-9]+\.[0-9]+)-([a-z][a-z0-9]*\.[0-9]+)$ ]]; then
+            moving=false
+          else
+            echo "tag must look like custom-<x.y.z>-<n> or custom-<x.y.z>-<label>.<n>, got: $REF_NAME" >&2
+            exit 1
+          fi
+          {
+            echo "version=${BASH_REMATCH[1]}"
+            echo "build=${BASH_REMATCH[2]}"
+            echo "moving=${moving}"
+            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dashboard"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify the upstream base
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags https://github.com/netbirdio/dashboard.git \
+            "+refs/tags/v${VERSION}:refs/upstream-base/v${VERSION}"
+          base="refs/upstream-base/v${VERSION}"
+          if ! git merge-base --is-ancestor "$base" HEAD; then
+            echo "HEAD is not based on upstream v${VERSION}" >&2
+            exit 1
+          fi
+          {
+            echo "### Changes on top of upstream v${VERSION}"
+            echo
+            echo '```'
+            git log --oneline "${base}..HEAD"
+            echo
+            git diff --stat "${base}" HEAD
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        run: npx vitest run
+
+      - name: Fetch the IronRDP web client (same release as upstream)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo '{}' > .local-config.json
+          mkdir -p public/ironrdp-pkg
+          gh release download v0.0.2 -R netbirdio/IronRDP -D public/ironrdp-pkg \
+            -p '*.ts' -p '*.js' -p 'ironrdp_web_bg.wasm'
+          ls -l public/ironrdp-pkg
+
+      - name: Build
+        env:
+          NEXT_PUBLIC_DASHBOARD_VERSION: v${{ steps.tag.outputs.version }}
+        run: npm run build
+
+      - name: Docker build
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          BUILD: ${{ steps.tag.outputs.build }}
+          IMAGE: ${{ steps.tag.outputs.image }}
+        run: |
+          set -euo pipefail
+          docker build \
+            -f docker/Dockerfile \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${VERSION}-${BUILD}" \
+            --label "org.opencontainers.image.licenses=BSD-3-Clause" \
+            --label "org.opencontainers.image.description=NetBird dashboard ${VERSION}, modified (see custom/README.md in the source repository)" \
+            -t "${IMAGE}:${VERSION}-${BUILD}" \
+            .
+
+      - name: Smoke test
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          BUILD: ${{ steps.tag.outputs.build }}
+          IMAGE: ${{ steps.tag.outputs.image }}
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint sh "${IMAGE}:${VERSION}-${BUILD}" -c \
+            'test -f /usr/share/nginx/html/index.html && test -f /usr/share/nginx/html/control-center/topology.html && nginx -t'
+
+      - name: Push
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          BUILD: ${{ steps.tag.outputs.build }}
+          MOVING: ${{ steps.tag.outputs.moving }}
+          IMAGE: ${{ steps.tag.outputs.image }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker manifest inspect "${IMAGE}:${VERSION}-${BUILD}" >/dev/null 2>&1; then
+            echo "${IMAGE}:${VERSION}-${BUILD} already exists - use a new build number" >&2
+            exit 1
+          fi
+          docker push "${IMAGE}:${VERSION}-${BUILD}"
+          if [[ "$MOVING" == true ]]; then
+            docker tag "${IMAGE}:${VERSION}-${BUILD}" "${IMAGE}:${VERSION}"
+            docker push "${IMAGE}:${VERSION}"
+          fi
+          digest="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${IMAGE}:${VERSION}-${BUILD}" | grep -m1 -o 'sha256:[0-9a-f]\{64\}')"
+          {
+            echo "### Image"
+            echo
+            echo '```'
+            echo "${IMAGE}:${VERSION}-${BUILD}@${digest}"
+            [[ "$MOVING" == true ]] && echo "(also tagged ${IMAGE}:${VERSION})"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
