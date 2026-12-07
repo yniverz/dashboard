@@ -12,7 +12,11 @@ import {
   rulePorts,
   ServiceView,
 } from "@/modules/topology/model/selection";
-import { formatBytes, Segment, TrafficEdge } from "@/modules/topology/model/traffic";
+import {
+  formatBytes,
+  Segment,
+  TrafficEdge,
+} from "@/modules/topology/model/traffic";
 import { TopologyInput } from "@/modules/topology/model/types";
 
 export type PanelContext = {
@@ -22,7 +26,12 @@ export type PanelContext = {
   servicesAt: Map<string, ServiceView[]>;
   edges: TrafficEdge[];
   live: Record<string, number>;
-  policy?: { pairs: number; matching: Segment[]; src: Set<string>; dst: Set<string> };
+  policy?: {
+    pairs: number;
+    matching: Segment[];
+    src: Set<string>;
+    dst: Set<string>;
+  };
 };
 
 type Props = {
@@ -34,7 +43,13 @@ type Props = {
 };
 
 const H3 = ({ children }: { children: React.ReactNode }) => (
-  <h3 className={"mb-1.5 mt-4 text-[11px] uppercase tracking-wider text-nb-gray-400"}>{children}</h3>
+  <h3
+    className={
+      "mb-1.5 mt-4 text-[11px] uppercase tracking-wider text-nb-gray-400"
+    }
+  >
+    {children}
+  </h3>
 );
 
 const KV = ({ rows }: { rows: [string, React.ReactNode][] }) => (
@@ -81,7 +96,8 @@ const Access = ({ s }: { s: ServiceView }) => (
       s.access === "sso" && "border-sky-400/40 text-sky-400",
       s.access === "mixed" && "border-yellow-400/40 text-yellow-400",
       s.access === "l4" && "border-purple-400/40 text-purple-300",
-      (s.access === "open" || s.access === "password") && "border-nb-gray-700 text-nb-gray-300",
+      (s.access === "open" || s.access === "password") &&
+        "border-nb-gray-700 text-nb-gray-300",
     )}
   >
     {accessLabel(s)}
@@ -90,18 +106,40 @@ const Access = ({ s }: { s: ServiceView }) => (
 
 export function TopologyPanel({ ctx, pick, node, onPick, onClose }: Props) {
   const content = renderContent(ctx, pick, node, onPick);
-  if (!content) return null;
+  const open = !!content;
+  // Same entry as the Control Center's side panels: mount hidden, then slide/fade in on the next
+  // frame. Switching to another node or selection keeps the panel mounted, so it doesn't replay.
+  const [entered, setEntered] = React.useState(false);
+  React.useEffect(() => {
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      if (!open) {
+        setEntered(false);
+        return;
+      }
+      inner = requestAnimationFrame(() => setEntered(true));
+    });
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+    };
+  }, [open]);
+  if (!open) return null;
   return (
     <div
-      className={
-        "absolute bottom-4 right-4 top-[76px] z-10 w-[340px] overflow-y-auto rounded-xl border border-nb-gray-800 bg-nb-gray-940 px-4 py-3.5 shadow-xl"
-      }
+      className={cn(
+        "absolute bottom-4 right-4 top-[76px] z-10 w-[340px] overflow-y-auto rounded-xl border border-nb-gray-800 bg-nb-gray-940 px-4 py-3.5 shadow-xl",
+        "transition-[opacity,transform] duration-300 ease-out will-change-transform",
+        entered ? "translate-x-0 opacity-100" : "translate-x-12 opacity-0",
+      )}
       data-testid={"topo-panel"}
     >
       <button
         type={"button"}
         onClick={onClose}
-        className={"absolute right-3 top-3 text-nb-gray-400 hover:text-nb-gray-100"}
+        className={
+          "absolute right-3 top-3 text-nb-gray-400 hover:text-nb-gray-100"
+        }
         title={"Close"}
       >
         <XIcon size={15} />
@@ -121,7 +159,8 @@ function renderContent(
   const name = (id: string) => model.nodes[id]?.name ?? id;
   const groups = new Map(input.groups.map((g) => [g.id, g]));
   const gname = (id: string) => groups.get(id)?.name ?? id;
-  const siteName = (id: string | null) => model.sites.find((s) => s.id === id)?.name;
+  const siteName = (id: string | null) =>
+    model.sites.find((s) => s.id === id)?.name;
 
   if (pick?.t === "svc") {
     const s = ctx.services.find((x) => x.id === pick.id);
@@ -129,9 +168,14 @@ function renderContent(
     const live = ctx.live[s.domain] ?? 0;
     return (
       <>
-        <h2 className={"pr-6 text-[15px] font-medium text-nb-gray-100"}>{s.domain}</h2>
+        <h2 className={"pr-6 text-[15px] font-medium text-nb-gray-100"}>
+          {s.domain}
+        </h2>
         <div className={"text-xs text-nb-gray-400"}>
-          {s.l4 ? `${s.mode.toUpperCase()} service, port ${s.listen_port}` : "HTTP service"} · cluster {s.cluster}
+          {s.l4
+            ? `${s.mode.toUpperCase()} service, port ${s.listen_port}`
+            : "HTTP service"}{" "}
+          · cluster {s.cluster}
           {s.status ? ` · ${s.status}` : ""}
         </div>
         <KV
@@ -141,7 +185,11 @@ function renderContent(
               <>
                 <Access s={s} />{" "}
                 {s.sso
-                  ? `NetBird SSO${s.ssoGroups.length ? ` – ${s.ssoGroups.map(gname).join(", ")}` : ""}`
+                  ? `NetBird SSO${
+                      s.ssoGroups.length
+                        ? ` – ${s.ssoGroups.map(gname).join(", ")}`
+                        : ""
+                    }`
                   : s.l4
                   ? "no auth (L4)"
                   : s.password || s.pin
@@ -150,9 +198,16 @@ function renderContent(
               </>,
             ],
             ...(s.l4 && s.allowedCidrs.length
-              ? ([["Allowed from", s.allowedCidrs.join(", ")]] as [string, string][])
+              ? ([["Allowed from", s.allowedCidrs.join(", ")]] as [
+                  string,
+                  string,
+                ][])
               : []),
-            ["Served by", s.proxies.map(name).join(", ") || "no proxy of this cluster known"],
+            [
+              "Served by",
+              s.proxies.map(name).join(", ") ||
+                "no proxy of this cluster known",
+            ],
             ["Traffic now", live ? formatBytes(live) : "none in this window"],
           ]}
         />
@@ -165,10 +220,16 @@ function renderContent(
                 {t.path} → {t.node ? name(t.node) : t.host} :{t.port}
               </>
             }
-            meta={`${t.protocol}${t.direct ? " · direct upstream (not through the mesh)" : ""}${
-              t.preserve ? " · path kept" : ""
-            }`}
-            right={t.access === "bypass" ? "public path" : t.access === "block" ? "blocked" : ""}
+            meta={`${t.protocol}${
+              t.direct ? " · direct upstream (not through the mesh)" : ""
+            }${t.preserve ? " · path kept" : ""}`}
+            right={
+              t.access === "bypass"
+                ? "public path"
+                : t.access === "block"
+                ? "blocked"
+                : ""
+            }
           />
         ))}
         <H3>Path</H3>
@@ -176,8 +237,8 @@ function renderContent(
           {s.l4
             ? `Clients in the allowed range → proxy :${s.listen_port} → `
             : "Entry (violet): public clients, plus every peer that sent requests to the proxy's host on :443 in this window – traffic events carry no hostnames, so that part is per proxy, not per service. Clients → proxy → "}
-          routing peer of the target&apos;s network (the one the traffic shows, or all of them) → target.
-          Orange moving = traffic in this window.
+          routing peer of the target&apos;s network (the one the traffic shows,
+          or all of them) → target. Orange moving = traffic in this window.
         </p>
       </>
     );
@@ -190,7 +251,9 @@ function renderContent(
     const bytes = matching.reduce((t, x) => t + x.bytes, 0);
     return (
       <>
-        <h2 className={"pr-6 text-[15px] font-medium text-nb-gray-100"}>{p.name}</h2>
+        <h2 className={"pr-6 text-[15px] font-medium text-nb-gray-100"}>
+          {p.name}
+        </h2>
         <div className={"text-xs text-nb-gray-400"}>
           Policy · {p.enabled ? "enabled" : "disabled"}
           {p.description ? ` · ${p.description}` : ""}
@@ -199,16 +262,31 @@ function renderContent(
           <KV
             key={i}
             rows={[
-              ["Sources", <span key={"s"} className={"text-sky-400"}>{r.sources.map(gname).join(", ") || "–"}</span>],
+              [
+                "Sources",
+                <span key={"s"} className={"text-sky-400"}>
+                  {r.sources.map(gname).join(", ") || "–"}
+                </span>,
+              ],
               [
                 "Destinations",
                 <span key={"d"} className={"text-netbird-300"}>
-                  {[...r.destinations.map(gname), r.dstResource ? name(model.byRef[r.dstResource] ?? r.dstResource) : null]
+                  {[
+                    ...r.destinations.map(gname),
+                    r.dstResource
+                      ? name(model.byRef[r.dstResource] ?? r.dstResource)
+                      : null,
+                  ]
                     .filter(Boolean)
                     .join(", ")}
                 </span>,
               ],
-              ["Allows", `${rulePorts(r)}${r.bidirectional ? " · both ways" : " · one way"}`],
+              [
+                "Allows",
+                `${rulePorts(r)}${
+                  r.bidirectional ? " · both ways" : " · one way"
+                }`,
+              ],
               ["Action", r.action],
             ]}
           />
@@ -218,10 +296,17 @@ function renderContent(
             [
               "Peers/resources",
               `${src.size} source → ${dst.size} destination${
-                pairs > 40 ? ` (${pairs} pairs – drawing only the traffic it carried)` : ""
+                pairs > 40
+                  ? ` (${pairs} pairs – drawing only the traffic it carried)`
+                  : ""
               }`,
             ],
-            ["Traffic now", matching.length ? `${formatBytes(bytes)} in ${matching.length} flows match` : "none matching in this window"],
+            [
+              "Traffic now",
+              matching.length
+                ? `${formatBytes(bytes)} in ${matching.length} flows match`
+                : "none matching in this window",
+            ],
           ]}
         />
         <H3>Matching traffic in this window</H3>
@@ -233,13 +318,16 @@ function renderContent(
               <Row
                 key={i}
                 title={`${name(x.a)} → ${name(x.b)}`}
-                meta={`${x.proto} ${x.port ?? ""}${x.via ? ` · via ${name(x.via)}` : ""}`}
+                meta={`${x.proto} ${x.port ?? ""}${
+                  x.via ? ` · via ${name(x.via)}` : ""
+                }`}
                 right={formatBytes(x.bytes)}
               />
             ))
         ) : (
           <p className={"text-xs text-nb-gray-400"}>
-            Matched by sources, destinations, protocol and port; kernel-mode peers report no rule IDs, so this is inferred.
+            Matched by sources, destinations, protocol and port; kernel-mode
+            peers report no rule IDs, so this is inferred.
           </p>
         )}
       </>
@@ -254,7 +342,9 @@ function renderContent(
     const unshown = g.peers.length + g.resources.length - mem.length;
     return (
       <>
-        <h2 className={"pr-6 text-[15px] font-medium text-nb-gray-100"}>{g.name}</h2>
+        <h2 className={"pr-6 text-[15px] font-medium text-nb-gray-100"}>
+          {g.name}
+        </h2>
         <div className={"text-xs text-nb-gray-400"}>
           Group · {g.peers.length} peers · {g.resources.length} resources
         </div>
@@ -264,9 +354,14 @@ function renderContent(
             <Row
               key={id}
               title={name(id)}
-              meta={`${model.nodes[id].sub}${siteName(model.nodes[id].siteId) ? ` · ${siteName(model.nodes[id].siteId)}` : ""}`}
+              meta={`${model.nodes[id].sub}${
+                siteName(model.nodes[id].siteId)
+                  ? ` · ${siteName(model.nodes[id].siteId)}`
+                  : ""
+              }`}
               onClick={
-                model.nodes[id].kind === "peer" || model.nodes[id].kind === "proxy"
+                model.nodes[id].kind === "peer" ||
+                model.nodes[id].kind === "proxy"
                   ? () => onPick({ t: "peer", id })
                   : undefined
               }
@@ -276,7 +371,9 @@ function renderContent(
           <p className={"text-xs text-nb-gray-400"}>None.</p>
         )}
         {unshown > 0 && (
-          <p className={"mt-1 text-xs text-nb-gray-400"}>{unshown} member(s) shown as a LAN area or not drawn.</p>
+          <p className={"mt-1 text-xs text-nb-gray-400"}>
+            {unshown} member(s) shown as a LAN area or not drawn.
+          </p>
         )}
         <H3>Used by policies</H3>
         {used.length ? (
@@ -287,7 +384,9 @@ function renderContent(
               <Row
                 key={p.id}
                 title={p.name}
-                meta={`${asSrc ? "as source" : ""}${asSrc && asDst ? " and " : ""}${asDst ? "as destination" : ""} · ${p.rules
+                meta={`${asSrc ? "as source" : ""}${
+                  asSrc && asDst ? " and " : ""
+                }${asDst ? "as destination" : ""} · ${p.rules
                   .map(rulePorts)
                   .join(", ")}`}
                 onClick={() => onPick({ t: "pol", id: p.id })}
@@ -295,7 +394,9 @@ function renderContent(
             );
           })
         ) : (
-          <p className={"text-xs text-nb-gray-400"}>No policy uses this group.</p>
+          <p className={"text-xs text-nb-gray-400"}>
+            No policy uses this group.
+          </p>
         )}
       </>
     );
@@ -305,7 +406,9 @@ function renderContent(
 
   const n: TopoNode | undefined = nodeId ? model.nodes[nodeId] : undefined;
   if (!n) return null;
-  const mine = ctx.edges.filter((e) => e.a === n.id || e.b === n.id).sort((p, q) => q.bytes - p.bytes);
+  const mine = ctx.edges
+    .filter((e) => e.a === n.id || e.b === n.id)
+    .sort((p, q) => q.bytes - p.bytes);
   const kind =
     n.kind === "peer"
       ? n.router
@@ -316,16 +419,28 @@ function renderContent(
       : n.kind === "res"
       ? "Network resource"
       : "Address range";
-  const svcs = n.kind === "proxy" ? ctx.services.filter((s) => s.proxies.includes(n.id)) : ctx.servicesAt.get(n.id) ?? [];
-  const peerGroups = n.kind === "peer" ? input.groups.filter((g) => g.peers.includes(n.id) && g.name !== "All") : [];
+  const svcs =
+    n.kind === "proxy"
+      ? ctx.services.filter((s) => s.proxies.includes(n.id))
+      : ctx.servicesAt.get(n.id) ?? [];
+  const peerGroups =
+    n.kind === "peer"
+      ? input.groups.filter((g) => g.peers.includes(n.id) && g.name !== "All")
+      : [];
   const peerPolicies = input.policies.filter(
     (p) =>
       p.enabled &&
-      p.rules.some((r) => r.sources.some((x) => peerGroups.some((g) => g.id === x)) || r.destinations.some((x) => peerGroups.some((g) => g.id === x))),
+      p.rules.some(
+        (r) =>
+          r.sources.some((x) => peerGroups.some((g) => g.id === x)) ||
+          r.destinations.some((x) => peerGroups.some((g) => g.id === x)),
+      ),
   );
   return (
     <>
-      <h2 className={"pr-6 text-[15px] font-medium text-nb-gray-100"}>{n.name}</h2>
+      <h2 className={"pr-6 text-[15px] font-medium text-nb-gray-100"}>
+        {n.name}
+      </h2>
       <div className={"text-xs text-nb-gray-400"}>
         {kind}
         {n.online === false ? " · offline" : n.online ? " · online" : ""}
@@ -350,11 +465,24 @@ function renderContent(
       <KV
         rows={[
           ["Mesh / IP", n.sub],
-          ...(n.conn ? ([["Connects from", `${n.conn}${n.geo ? ` (${n.geo})` : ""}`]] as [string, string][]) : []),
-          ...(n.addrs.length && n.kind !== "res" ? ([["LAN addresses", n.addrs.join(", ")]] as [string, string][]) : []),
+          ...(n.conn
+            ? ([
+                ["Connects from", `${n.conn}${n.geo ? ` (${n.geo})` : ""}`],
+              ] as [string, string][])
+            : []),
+          ...(n.addrs.length && n.kind !== "res"
+            ? ([["LAN addresses", n.addrs.join(", ")]] as [string, string][])
+            : []),
           ...(n.os ? ([["OS", n.os]] as [string, string][]) : []),
-          ...(n.cluster ? ([["Cluster", n.cluster]] as [string, string][]) : []),
-          ...(n.alsoRes?.length ? ([["Also resource", n.alsoRes.map((r) => r.name).join(", ")]] as [string, string][]) : []),
+          ...(n.cluster
+            ? ([["Cluster", n.cluster]] as [string, string][])
+            : []),
+          ...(n.alsoRes?.length
+            ? ([["Also resource", n.alsoRes.map((r) => r.name).join(", ")]] as [
+                string,
+                string,
+              ][])
+            : []),
         ]}
       />
       {svcs.length > 0 && (
@@ -372,10 +500,17 @@ function renderContent(
               meta={
                 s.tg
                   .filter((t) => t.node === n.id || n.kind === "proxy")
-                  .map((t) => `${n.kind === "internet" ? t.host : ""}:${t.port}${t.path !== "/" ? ` ${t.path}` : ""}`)
+                  .map(
+                    (t) =>
+                      `${n.kind === "internet" ? t.host : ""}:${t.port}${
+                        t.path !== "/" ? ` ${t.path}` : ""
+                      }`,
+                  )
                   .slice(0, 3)
                   .join(", ") +
-                (n.kind === "internet" ? " · direct upstream, outside the tunnel – never in traffic data" : "")
+                (n.kind === "internet"
+                  ? " · direct upstream, outside the tunnel – never in traffic data"
+                  : "")
               }
               right={ctx.live[s.domain] ? formatBytes(ctx.live[s.domain]) : ""}
               onClick={() => onPick({ t: "svc", id: s.id })}
@@ -391,7 +526,9 @@ function renderContent(
             <Row
               key={e.id}
               title={`${out ? "→" : "←"} ${name(out ? e.b : e.a)}`}
-              meta={`${e.ports.slice(0, 4).join(", ")}${e.via ? ` · via ${name(e.via)}` : ""}`}
+              meta={`${e.ports.slice(0, 4).join(", ")}${
+                e.via ? ` · via ${name(e.via)}` : ""
+              }`}
               right={
                 <>
                   {formatBytes(e.bytes)}
@@ -416,7 +553,9 @@ function renderContent(
                   key={g.id}
                   type={"button"}
                   onClick={() => onPick({ t: "grp", id: g.id })}
-                  className={"rounded-md border border-nb-gray-800 bg-nb-gray-920 px-2 py-0.5 text-xs text-nb-gray-200 hover:border-green-400/50"}
+                  className={
+                    "rounded-md border border-nb-gray-800 bg-nb-gray-920 px-2 py-0.5 text-xs text-nb-gray-200 hover:border-green-400/50"
+                  }
                 >
                   {g.name}
                 </button>
@@ -428,7 +567,12 @@ function renderContent(
           <H3>Policies</H3>
           {peerPolicies.length ? (
             peerPolicies.map((p) => (
-              <Row key={p.id} title={p.name} meta={p.rules.map(rulePorts).join(", ")} onClick={() => onPick({ t: "pol", id: p.id })} />
+              <Row
+                key={p.id}
+                title={p.name}
+                meta={p.rules.map(rulePorts).join(", ")}
+                onClick={() => onPick({ t: "pol", id: p.id })}
+              />
             ))
           ) : (
             <p className={"text-xs text-nb-gray-400"}>none</p>
