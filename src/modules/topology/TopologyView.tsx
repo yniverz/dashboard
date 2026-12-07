@@ -18,9 +18,18 @@ import {
   useNodesInitialized,
   useReactFlow,
 } from "@xyflow/react";
-import { LayersIcon, MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
+import {
+  ChartAreaIcon,
+  ChevronDownIcon,
+  InfoIcon,
+  LayersIcon,
+  MaximizeIcon,
+  MinusIcon,
+  PlusIcon,
+} from "lucide-react";
 import * as React from "react";
 import { useTheme } from "@/contexts/ThemeProvider";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
 import {
   canvasBackground,
   canvasDotColor,
@@ -29,6 +38,7 @@ import { TopologyLegend } from "@/modules/topology/components/TopologyLegend";
 import { TOPO_EDGE_TYPES } from "./components/TopoEdges";
 import { TopologyPanel } from "./components/TopologyPanel";
 import { KIND_LABEL, TopologySelector } from "./components/TopologySelector";
+import { STRIP_HEIGHT, TopologyTimeStrip } from "./components/TopologyTimeStrip";
 import { CardNodeData, TOPO_NODE_TYPES } from "./components/TopoNodes";
 import { isPrivate } from "./model/ip";
 import { computeLayout } from "./model/layout";
@@ -57,13 +67,18 @@ import { TopoFlow, TopologyInput } from "./model/types";
 
 export const WINDOW_MINUTES = 2;
 export const REPLAY_SPAN = 60;
-/** Room for the toolbar above the map. */
-const FIT_PADDING = {
-  top: "128px",
-  left: "24px",
-  right: "24px",
-  bottom: "24px",
-} as const;
+/** Room for the toolbar above the map (and the time strip below it). */
+const fitPadding = (bottom: number) =>
+  ({
+    top: "128px",
+    left: "24px",
+    right: "24px",
+    bottom: `${bottom}px`,
+  }) as const;
+/** Remembers whether the detailed time strip or the compact slider is shown. */
+const STRIP_KEY = "netbird-topology-time-strip";
+/** The info box collapses to a chip after this long. */
+const INFO_COLLAPSE_MS = 3000;
 
 type Props = {
   input: TopologyInput;
@@ -108,6 +123,19 @@ export function TopologyView({
     e: TrafficEdge;
   } | null>(null);
   const fitRef = React.useRef<(duration?: number) => void>(() => {});
+  const [strip, showStrip] = useLocalStorage<boolean>(STRIP_KEY, false);
+  /** Distance of the bottom controls from the canvas edge. */
+  const bottomOff = strip ? STRIP_HEIGHT + 28 : 16;
+  const [infoOpen, setInfoOpen] = React.useState(true);
+  const infoHover = React.useRef(false);
+  const infoDue = React.useRef(false);
+  React.useEffect(() => {
+    const t = setTimeout(() => {
+      if (infoHover.current) infoDue.current = true;
+      else setInfoOpen(false);
+    }, INFO_COLLAPSE_MS);
+    return () => clearTimeout(t);
+  }, []);
 
   /* ---------- model ---------- */
   const model = React.useMemo(() => buildModel(input), [input]);
@@ -152,6 +180,18 @@ export function TopologyView({
         servicesOf,
       ),
     [segs, w, quiet, servicesOf],
+  );
+  const scrubTo = React.useCallback(
+    (v: number) => {
+      if (v >= newest) {
+        setPos(null);
+        onLiveChange(true);
+      } else {
+        setPos(v);
+        onLiveChange(false);
+      }
+    },
+    [newest, onLiveChange],
   );
   const live$ = React.useMemo(
     () => liveByService(segs, w, servicesOf),
@@ -362,9 +402,11 @@ export function TopologyView({
   const fitKey = `${layout.boxes
     .map((b) => `${b.id}:${b.x},${b.y},${b.w},${b.h}`)
     .join("|")}`;
+  const fitBottom = strip ? STRIP_HEIGHT + 40 : 24;
   const fit = React.useCallback(
-    (duration = 0) => rf.fitView({ padding: FIT_PADDING, duration }),
-    [rf],
+    (duration = 0) =>
+      rf.fitView({ padding: fitPadding(fitBottom), duration }),
+    [rf, fitBottom],
   );
   React.useEffect(() => {
     fitRef.current = fit;
@@ -488,17 +530,29 @@ export function TopologyView({
           {header}
           {/* time controls first: their width never changes, so scrubbing can't reflow the toolbar */}
           <div
-            className={
-              "flex h-[40px] shrink-0 items-center gap-3 rounded-md border border-nb-gray-800 bg-nb-gray-920 px-3 text-nb-gray-400"
-            }
+            className={cn(
+              "flex h-[40px] shrink-0 items-center gap-3 rounded-md border border-nb-gray-800 bg-nb-gray-920 px-3 text-nb-gray-400",
+              strip && "hidden",
+            )}
           >
-            <span className={"text-xs"}>Window</span>
-            <b
-              className={"text-xs font-semibold tabular-nums text-nb-gray-100"}
-              data-testid={"topo-window"}
+            <button
+              type={"button"}
+              onClick={() => showStrip(true)}
+              className={"flex items-center gap-3 hover:text-nb-gray-200"}
+              title={"Show traffic per site over the last hour"}
+              data-testid={"topo-strip-open"}
             >
-              {tf((end - WINDOW_MINUTES + 1) * 60000)}–{tf((end + 1) * 60000)}
-            </b>
+              <span className={"text-xs"}>Window</span>
+              <b
+                className={
+                  "text-xs font-semibold tabular-nums text-nb-gray-100"
+                }
+                data-testid={"topo-window"}
+              >
+                {tf((end - WINDOW_MINUTES + 1) * 60000)}–
+                {tf((end + 1) * 60000)}
+              </b>
+            </button>
             <Slider
               className={"w-[150px]"}
               min={oldest}
@@ -511,6 +565,15 @@ export function TopologyView({
               }}
               aria-label={"Replay position"}
             />
+            <button
+              type={"button"}
+              onClick={() => showStrip(true)}
+              className={"text-nb-gray-400 hover:text-nb-gray-100"}
+              title={"Show traffic per site over the last hour"}
+              aria-label={"Show the detailed time strip"}
+            >
+              <ChartAreaIcon size={15} />
+            </button>
           </div>
           <button
             type={"button"}
@@ -581,13 +644,18 @@ export function TopologyView({
         </div>
       </div>
 
-      <TopologyLegend pick={pick?.t ?? null} quiet={!!quiet} />
+      <TopologyLegend
+        pick={pick?.t ?? null}
+        quiet={!!quiet}
+        bottom={bottomOff}
+      />
 
       {/* zoom */}
       <div
         className={
-          "absolute bottom-4 left-4 z-10 flex flex-col overflow-hidden rounded-md border border-nb-gray-800 bg-nb-gray-920"
+          "absolute left-4 z-10 flex flex-col overflow-hidden rounded-md border border-nb-gray-800 bg-nb-gray-920"
         }
+        style={{ bottom: bottomOff }}
       >
         {[
           [PlusIcon, () => rf.zoomIn({ duration: 150 }), "Zoom in"],
@@ -611,14 +679,49 @@ export function TopologyView({
         })}
       </div>
 
-      {/* summary */}
-      {!panelOpen && (
+      {/* summary: not on phones; on larger screens it folds into an "i" chip after a moment */}
+      {!panelOpen && !infoOpen && (
+        <button
+          type={"button"}
+          onClick={() => setInfoOpen(true)}
+          className={
+            "absolute right-4 z-10 hidden h-7 w-7 items-center justify-center rounded-full border border-nb-gray-800 bg-nb-gray-940 text-nb-gray-400 hover:text-nb-gray-100 md:flex"
+          }
+          style={{ bottom: bottomOff }}
+          title={"How this map is built"}
+          aria-label={"How this map is built"}
+          data-testid={"topo-summary-chip"}
+        >
+          <InfoIcon size={14} />
+        </button>
+      )}
+      {!panelOpen && infoOpen && (
         <div
           className={
-            "absolute bottom-4 right-4 z-10 max-w-[440px] rounded-lg border border-nb-gray-800 bg-nb-gray-940 px-3 py-2.5 text-[11.5px] text-nb-gray-400"
+            "absolute right-4 z-10 hidden max-w-[440px] rounded-lg border border-nb-gray-800 bg-nb-gray-940 py-2.5 pl-3 pr-8 text-[11.5px] text-nb-gray-400 md:block"
           }
+          style={{ bottom: bottomOff }}
+          onMouseEnter={() => (infoHover.current = true)}
+          onMouseLeave={() => {
+            infoHover.current = false;
+            if (infoDue.current) {
+              infoDue.current = false;
+              setInfoOpen(false);
+            }
+          }}
           data-testid={"topo-summary"}
         >
+          <button
+            type={"button"}
+            onClick={() => setInfoOpen(false)}
+            className={
+              "absolute right-2 top-2 text-nb-gray-500 hover:text-nb-gray-100"
+            }
+            title={"Fold away"}
+            aria-label={"Fold away"}
+          >
+            <ChevronDownIcon size={14} />
+          </button>
           <b className={"text-nb-gray-200"}>Built from NetBird data only</b> –
           networks, resources, routing peers, peers (LAN addresses, connection
           IP, geo), reverse-proxy services and traffic events. Click a node to
@@ -659,7 +762,22 @@ export function TopologyView({
           setNode(null);
           setPick(null);
         }}
+        bottom={bottomOff}
       />
+
+      {strip && (
+        <TopologyTimeStrip
+          model={model}
+          segs={segs}
+          oldest={oldest}
+          newest={newest}
+          end={end}
+          windowMinutes={WINDOW_MINUTES}
+          live={live}
+          onChange={scrubTo}
+          onClose={() => showStrip(false)}
+        />
+      )}
 
       {tip && (
         <div
