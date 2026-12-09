@@ -24,6 +24,7 @@ import {
   MaximizeIcon,
   MinusIcon,
   PlusIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import * as React from "react";
 import { useTheme } from "@/contexts/ThemeProvider";
@@ -70,6 +71,7 @@ import {
   Segment,
   TrafficEdge,
 } from "./model/traffic";
+import { bundleTrunks, Trunk, trunkKey } from "./model/trunks";
 import { TopoFlow, TopologyInput } from "./model/types";
 import { useAggregateFlows } from "./useTopologyData";
 
@@ -84,6 +86,8 @@ const fitPadding = (bottom: number) =>
     right: "24px",
     bottom: `${bottom}px`,
   }) as const;
+/** Remembers whether site-to-site traffic is drawn as trunks. */
+const TRUNKS_KEY = "netbird-topology-trunks";
 /** Remembers the window length. */
 const SPAN_KEY = "netbird-topology-window";
 /** The info box collapses to a chip after this long. */
@@ -135,8 +139,14 @@ export function TopologyView({
   const [tip, setTip] = React.useState<{
     x: number;
     y: number;
-    e: TrafficEdge;
+    e?: TrafficEdge;
+    t?: Trunk;
   } | null>(null);
+  /** Site-to-site traffic as one trunk per site pair (remembered). */
+  const [bundleStored, setBundle] = useLocalStorage<boolean>(TRUNKS_KEY, true);
+  const bundle = bundleStored !== false;
+  /** Trunks expanded into their connections (by trunk key). */
+  const [openTrunks, setOpenTrunks] = React.useState<ReadonlySet<string>>(() => new Set());
   const fitRef = React.useRef<(duration?: number) => void>(() => {});
   const [spanStored, setSpan] = useLocalStorage<number>(SPAN_KEY, WINDOW_MINUTES);
   const span = Math.max(1, Math.round(Number(spanStored) || WINDOW_MINUTES));
@@ -281,6 +291,11 @@ export function TopologyView({
     () => computeLayout(model, { showResources, aspect, extra: (n) => chipExtra(n.id) }),
     [model, showResources, aspect, chipExtra],
   );
+  /** Display name of a site box ("Not in a site" for the outside box). */
+  const boxName = (id: string) => {
+    const sid = layout.boxes.find((x) => x.id === id)?.siteId;
+    return (sid && model.sites.find((x) => x.id === sid)?.name) || "Not in a site";
+  };
 
   /** Card rectangles in canvas coordinates, and a router for them. */
   const router = React.useMemo(() => {
@@ -336,6 +351,30 @@ export function TopologyView({
     const drawn = routeAll(keys.map((k) => known.pairs.get(k)!));
     return new Map(keys.map((k, i) => [k, drawn[i]] as const));
   }, [known, routeAll]);
+  /** Trunks: routed between the site boxes (boxes are the obstacles), lanes fixed like the edges'. */
+  const trunkLanes = React.useMemo(() => {
+    const rects: Record<string, Rect> = {};
+    for (const b of layout.boxes) rects[b.id] = { x: b.x, y: b.y, w: b.w, h: b.h };
+    const r = makeRouter(rects);
+    const pairs = new Map<string, { a: string; b: string }>();
+    known.pairs.forEach(({ a, b }) => {
+      const x = layout.rel[a]?.box;
+      const y = layout.rel[b]?.box;
+      if (x && y && x !== y) {
+        const k = trunkKey(x, y);
+        pairs.set(k, x < y ? { a: x, b: y } : { a: y, b: x });
+      }
+    });
+    const keys = Array.from(pairs.keys()).sort();
+    const pts = keys.map((k) => r.route(pairs.get(k)!.a, pairs.get(k)!.b));
+    const idx = pts.flatMap((x, i) => (x ? [i] : []));
+    nudge(
+      idx.map((i) => pts[i]!),
+      r.rects,
+      idx.map((i) => keys[i]),
+    );
+    return new Map(keys.map((k, i) => [k, pts[i] ? drawRoute(pts[i]!) : null] as const));
+  }, [known, layout]);
 
   /* ---------- selection ---------- */
   const selection = React.useMemo(() => {
@@ -495,7 +534,25 @@ export function TopologyView({
     const out: Edge[] = [];
     const shown = (id: string) => !!layout.rel[id];
     const vis = edges.filter((e) => shown(e.a) && shown(e.b));
-    vis.forEach((e) => {
+    // site-to-site traffic as trunks, except the selected node's own lines and expanded trunks
+    const { single, trunks } = bundle
+      ? bundleTrunks(
+          vis,
+          (id) => layout.rel[id]?.box,
+          (e, key) => openTrunks.has(key) || (!!selNode && (e.a === selNode || e.b === selNode)),
+        )
+      : { single: vis, trunks: [] };
+    for (const t of trunks)
+      out.push({
+        id: `k:${t.key}`,
+        source: t.a,
+        target: t.b,
+        type: "topoTrunk",
+        data: { trunk: t, dim: selection.active || !!selNode, paused: !live, path: trunkLanes.get(t.key) ?? null },
+        selectable: false,
+        zIndex: 1,
+      });
+    single.forEach((e) => {
       const dim =
         selection.active || (!!selNode && e.a !== selNode && e.b !== selNode);
       out.push({
@@ -527,7 +584,7 @@ export function TopologyView({
       });
     });
     return out;
-  }, [edges, selection, selNode, layout, live, pick, routeAll, lanes]);
+  }, [edges, selection, selNode, layout, live, pick, routeAll, lanes, bundle, openTrunks, trunkLanes]);
 
   /* ---------- fit ---------- */
   const initialized = useNodesInitialized();
@@ -630,17 +687,30 @@ export function TopologyView({
           }}
           onPaneClick={() => {
             setNode(null);
+            setOpenTrunks(new Set());
             if (pick?.t === "peer") setPick(null);
           }}
           onEdgeMouseMove={(ev, e) => {
-            const d = e.data as { edge?: TrafficEdge } | undefined;
+            const d = e.data as { edge?: TrafficEdge; trunk?: Trunk } | undefined;
             const r = containerRef.current?.getBoundingClientRect();
-            if (d?.edge && r)
+            if ((d?.edge || d?.trunk) && r)
               setTip({
                 x: ev.clientX - r.left + 14,
                 y: ev.clientY - r.top + 14,
                 e: d.edge,
+                t: d.trunk,
               });
+          }}
+          onEdgeClick={(_, e) => {
+            const t = (e.data as { trunk?: Trunk } | undefined)?.trunk;
+            if (!t) return;
+            setTip(null);
+            setOpenTrunks((s) => {
+              const n = new Set(s);
+              if (n.has(t.key)) n.delete(t.key);
+              else n.add(t.key);
+              return n;
+            });
           }}
           onEdgeMouseLeave={() => setTip(null)}
         >
@@ -730,12 +800,31 @@ export function TopologyView({
             <LayersIcon size={14} />
             Resources {showResources ? "shown" : "hidden"}
           </button>
+          <button
+            type={"button"}
+            onClick={() => {
+              setBundle(!bundle);
+              setOpenTrunks(new Set());
+            }}
+            className={cn(
+              "flex h-[40px] items-center gap-2 rounded-md border border-nb-gray-800 bg-nb-gray-920 px-3 text-nb-gray-200",
+              !bundle && "opacity-60",
+            )}
+            title={
+              "Traffic between two sites as one line between the boxes – hover for the connections, click to expand"
+            }
+            data-testid={"topo-trunks"}
+          >
+            <WorkflowIcon size={14} />
+            Sites {bundle ? "bundled" : "unbundled"}
+          </button>
         </div>
       </div>
 
       <TopologyLegend
         pick={pick?.t ?? null}
         quiet={!!quiet}
+        trunks={bundle}
         bottom={bottomOff}
       />
 
@@ -875,36 +964,63 @@ export function TopologyView({
         enabled={trafficEnabled}
       />
 
-      {tip && (
+      {tip && (tip.e || tip.t) && (
         <div
           className={
-            "pointer-events-none absolute z-20 max-w-[340px] rounded-lg border border-nb-gray-800 bg-nb-gray-950/95 px-2.5 py-2 text-xs text-nb-gray-200"
+            "pointer-events-none absolute z-20 max-w-[360px] rounded-lg border border-nb-gray-800 bg-nb-gray-950/95 px-2.5 py-2 text-xs text-nb-gray-200"
           }
           style={{ left: tip.x, top: tip.y }}
+          data-testid={tip.t ? "topo-trunk-tip" : "topo-edge-tip"}
         >
-          <b>
-            {model.nodes[tip.e.a]?.name} → {model.nodes[tip.e.b]?.name}
-          </b>
-          {tip.e.via && (
-            <span className={"text-nb-gray-400"}>
-              {" "}
-              via {model.nodes[tip.e.via]?.name}
-            </span>
-          )}
-          <br />
-          {tip.e.conns} conn · {formatBytes(tip.e.bytes)}
-          {tip.e.drops ? ` · ${tip.e.drops} blocked` : ""}
-          <br />
-          <span className={"text-nb-gray-400"}>
-            {tip.e.ports.slice(0, 6).join(", ")}
-          </span>
-          {tip.e.services.length > 0 && (
+          {tip.e && (
             <>
+              <b>
+                {model.nodes[tip.e.a]?.name} → {model.nodes[tip.e.b]?.name}
+              </b>
+              {tip.e.via && <span className={"text-nb-gray-400"}> via {model.nodes[tip.e.via]?.name}</span>}
               <br />
-              <span className={"text-netbird-300"}>
-                serves {tip.e.services.slice(0, 4).join(", ")}
-                {tip.e.services.length > 4 ? " …" : ""}
+              {tip.e.conns} conn · {formatBytes(tip.e.bytes)}
+              {tip.e.drops ? ` · ${tip.e.drops} blocked` : ""}
+              <br />
+              <span className={"text-nb-gray-400"}>{tip.e.ports.slice(0, 6).join(", ")}</span>
+              {tip.e.services.length > 0 && (
+                <>
+                  <br />
+                  <span className={"text-netbird-300"}>
+                    serves {tip.e.services.slice(0, 4).join(", ")}
+                    {tip.e.services.length > 4 ? " …" : ""}
+                  </span>
+                </>
+              )}
+            </>
+          )}
+          {tip.t && (
+            <>
+              <b>
+                {boxName(tip.t.a)} ⇄ {boxName(tip.t.b)}
+              </b>
+              <br />
+              {formatBytes(tip.t.bytes)} · {tip.t.conns} conn · {tip.t.members.length} pair
+              {tip.t.members.length === 1 ? "" : "s"}
+              {tip.t.drops ? ` · ${tip.t.drops} blocked` : ""}
+              <br />
+              <span className={"text-nb-gray-400"}>
+                {boxName(tip.t.a)} → {formatBytes(tip.t.ab)} · {boxName(tip.t.b)} → {formatBytes(tip.t.ba)}
               </span>
+              <div className={"mt-1.5 border-t border-nb-gray-850 pt-1.5"}>
+                {tip.t.members.slice(0, 5).map((m) => (
+                  <div key={m.id} className={"flex gap-3"}>
+                    <span className={"min-w-0 flex-1 truncate"}>
+                      {model.nodes[m.a]?.name} → {model.nodes[m.b]?.name}
+                    </span>
+                    <span className={"font-mono text-[11px] text-nb-gray-300"}>{formatBytes(m.bytes)}</span>
+                  </div>
+                ))}
+                {tip.t.members.length > 5 && (
+                  <div className={"text-nb-gray-500"}>+{tip.t.members.length - 5} more</div>
+                )}
+              </div>
+              <div className={"mt-1 text-nb-gray-500"}>click to show each connection</div>
             </>
           )}
         </div>

@@ -159,3 +159,25 @@
 .topo-noscrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/* [custom] site-to-site trunks */
+.topo-edge.base.trunk {
+  opacity: 0.9;
+  stroke-dasharray: 10 6;
+  cursor: pointer;
+}
+.topo-edge.base.trunk.dim {
+  opacity: 0.12;
+}
+.topo-trunk-label {
+  fill: rgb(var(--nb-gray-200, 228 231 233));
+  font-size: 10.5px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: rgb(var(--nb-gray-950, 24 26 29));
+  stroke-width: 4px;
+  pointer-events: none;
+}
+.topo-trunk-label.dim {
+  opacity: 0.25;
+}
