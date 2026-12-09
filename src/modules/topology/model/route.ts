@@ -331,7 +331,9 @@ export function makeRouter(rects: Record<string, Rect>) {
     }
     const r = cache.get(key);
     if (!r) return null;
-    return flip ? [...r].reverse() : r.map((p) => [p[0], p[1]] as Pt);
+    // always fresh point arrays: nudge() moves points in place and must never touch the cache
+    const copy = r.map((p) => [p[0], p[1]] as Pt);
+    return flip ? copy.reverse() : copy;
   };
   return { route, rects: list };
 }

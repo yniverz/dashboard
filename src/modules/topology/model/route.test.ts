@@ -34,6 +34,13 @@ describe("edge routing", () => {
     expect(r.route("b", "a")).toEqual([...r.route("a", "b")!].reverse());
   });
 
+  it("nudging never changes the cached routes", () => {
+    const r = makeRouter(rects);
+    const before = JSON.stringify([r.route("a", "b"), r.route("b", "a")]);
+    for (let i = 0; i < 5; i++) nudge([r.route("a", "b")!, r.route("b", "a")!, r.route("c", "b")!], r.rects);
+    expect(JSON.stringify([r.route("a", "b"), r.route("b", "a")])).toBe(before);
+  });
+
   it("spreads overlapping routes apart", () => {
     const r = makeRouter(rects);
     const one = r.route("a", "b")!;

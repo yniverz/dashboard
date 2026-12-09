@@ -1,0 +1,161 @@
+/* [custom] Topology page: edge animation and selection states. */
+.topo-canvas {
+  --topo-accent: var(--color-netbird-400, #f68330);
+  --topo-live: #3fb37f;
+  --topo-quiet: #7b7f88;
+  --topo-red: #e5484d;
+  --topo-policy: #5aa9e6;
+  --topo-entry: #c9a0ff;
+  --topo-member: #3fb37f;
+}
+.topo-canvas .react-flow__node.topo-box,
+.topo-canvas .react-flow__node.topo-lan {
+  pointer-events: none;
+}
+.topo-edge {
+  fill: none;
+  stroke-linecap: round;
+}
+.topo-edge.base {
+  stroke: var(--topo-live);
+  opacity: 0.85;
+  stroke-dasharray: 6 6;
+  animation: topo-flow var(--d, 1.2s) linear infinite;
+}
+.topo-edge.quiet {
+  stroke: var(--topo-quiet);
+  opacity: 0.5;
+}
+.topo-edge.blocked {
+  stroke: var(--topo-red);
+}
+.topo-edge.dim {
+  opacity: 0.07;
+}
+.topo-edge.paused {
+  animation-play-state: paused;
+}
+.topo-leg {
+  fill: none;
+  stroke: var(--topo-accent);
+  stroke-width: 2.6;
+  stroke-dasharray: 8 5;
+  animation: topo-flow 1s linear infinite;
+}
+.topo-leg.idle {
+  animation: none;
+  stroke-dasharray: 3 5;
+  opacity: 0.8;
+}
+.topo-leg.unseen {
+  animation: none;
+  stroke-dasharray: 2 7;
+  opacity: 0.6;
+}
+.topo-leg.policy {
+  stroke: var(--topo-policy);
+}
+.topo-leg.entry {
+  stroke: var(--topo-entry);
+}
+.topo-leg-label {
+  fill: var(--topo-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: rgb(var(--nb-gray-950));
+  stroke-width: 4px;
+}
+.topo-leg-label.policy {
+  fill: #7fbcec;
+}
+.topo-leg-label.entry {
+  fill: var(--topo-entry);
+}
+.topo-edge.arrow,
+.topo-leg.arrow {
+  stroke-dasharray: none;
+  animation: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  fill: none;
+}
+.topo-leg.arrow.unseen {
+  opacity: 0.8;
+}
+@keyframes topo-flow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .topo-edge.base,
+  .topo-leg {
+    animation: none;
+  }
+}
+.topo-card {
+  transition: opacity 0.15s;
+}
+.topo-card.dim {
+  opacity: 0.22;
+}
+.topo-card.sel,
+.topo-card:hover {
+  border-color: var(--topo-accent) !important;
+  border-style: solid !important;
+}
+.topo-card.src {
+  border-color: var(--topo-policy) !important;
+  border-style: solid !important;
+  box-shadow: 0 0 0 1px var(--topo-policy);
+}
+.topo-card.dst {
+  border-color: var(--topo-accent) !important;
+  border-style: solid !important;
+  box-shadow: 0 0 0 1px var(--topo-accent);
+}
+.topo-card.mem {
+  border-color: var(--topo-member) !important;
+  border-style: solid !important;
+  box-shadow: 0 0 0 1px var(--topo-member);
+}
+.topo-pulse {
+  animation: topo-pulse 1.6s infinite;
+}
+@keyframes topo-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(63, 179, 127, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(63, 179, 127, 0);
+  }
+}
+/* time strip: one colour per site (fixed slots), validated categorical palette */
+.topo-canvas {
+  --topo-site-0: #257de0;
+  --topo-site-1: #f47230;
+  --topo-site-2: #00b894;
+  --topo-site-3: #f2a600;
+  --topo-site-4: #ee7fac;
+  --topo-site-5: #008a17;
+  --topo-site-6: #6a4ce2;
+  --topo-site-7: #ec4647;
+  --topo-site-none: rgb(var(--nb-gray-500));
+}
+.dark .topo-canvas {
+  --topo-site-0: #338ced;
+  --topo-site-1: #e76624;
+  --topo-site-2: #00a888;
+  --topo-site-3: #d28e05;
+  --topo-site-4: #e24d8b;
+  --topo-site-5: #0aac23;
+  --topo-site-6: #9887ef;
+  --topo-site-7: #eb6263;
+}
+.topo-noscrollbar {
+  scrollbar-width: none;
+}
+.topo-noscrollbar::-webkit-scrollbar {
+  display: none;
+}

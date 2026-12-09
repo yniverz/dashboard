@@ -338,50 +338,80 @@ export function useTimeline(
 }
 
 /**
- * Traffic summed over [from, to) minutes (`/events/network-traffic/aggregate`), as flows
- * with t = from. Null range = nothing to load. The range is debounced so scrubbing only
- * loads where the band comes to rest.
+ * Traffic summed over [from, to) minutes (`/events/network-traffic/aggregate`). Null range =
+ * nothing to load. While the range moves (scrubbing), one request runs at a time and the
+ * newest range is asked for next, so the map follows the tape; results are cached, and the
+ * last result stays until the next one arrives.
  */
 export function useAggregateFlows(range: [number, number] | null): {
   flows: TopoFlow[];
+  /** Range the flows belong to (may lag behind `range` while loading). */
+  of: [number, number] | null;
   loading: boolean;
   unsupported: boolean;
 } {
   const api = useApiCall<TrafficPage>("/events/network-traffic", true);
   const key = range ? `${range[0]}-${range[1]}` : "";
-  const [debounced, setDebounced] = React.useState(key);
-  React.useEffect(() => {
-    const t = setTimeout(() => setDebounced(key), 250);
-    return () => clearTimeout(t);
-  }, [key]);
+  const [result, setResult] = React.useState<{ key: string; flows: TopoFlow[] }>({ key: "", flows: [] });
   const [unsupported, setUnsupported] = React.useState(false);
-  const { data, isLoading } = useSWR(
-    debounced && !unsupported ? ["topology-aggregate", debounced] : null,
-    async () => {
-      const [a, b] = debounced.split("-").map(Number);
-      const q = new URLSearchParams({
-        start_date: new Date(a * 60000).toISOString(),
-        end_date: new Date(b * 60000).toISOString(),
-      });
-      try {
-        const res = await api.get(`/aggregate?${q}`);
-        const out: TopoFlow[] = [];
-        for (const e of res?.data ?? []) {
-          const f = toFlow(e);
-          if (f) out.push(f);
-        }
-        return out;
-      } catch (err) {
-        const c = (err as { code?: number })?.code;
-        if (c === 404 || c === 405 || c === 501) setUnsupported(true);
-        return [];
+  const cache = React.useRef(new Map<string, TopoFlow[]>());
+  const busy = React.useRef(false);
+  const wanted = React.useRef(key);
+
+  const fetchRange = React.useEffectEvent(async (k: string): Promise<TopoFlow[] | null> => {
+    const [a, b] = k.split("-").map(Number);
+    const q = new URLSearchParams({
+      start_date: new Date(a * 60000).toISOString(),
+      end_date: new Date(b * 60000).toISOString(),
+    });
+    try {
+      const res = await api.get(`/aggregate?${q}`);
+      const out: TopoFlow[] = [];
+      for (const e of res?.data ?? []) {
+        const f = toFlow(e);
+        if (f) out.push(f);
       }
-    },
-    { revalidateOnFocus: false, keepPreviousData: true, dedupingInterval: 30000 },
-  );
+      return out;
+    } catch (err) {
+      const c = (err as { code?: number })?.code;
+      if (c === 404 || c === 405 || c === 501) setUnsupported(true);
+      return null;
+    }
+  });
+
+  React.useEffect(() => {
+    wanted.current = key;
+    if (!key || unsupported) return;
+    const hit = cache.current.get(key);
+    if (hit) {
+      // a cached range shows at once (deferred: no state change inside the effect body)
+      queueMicrotask(() => setResult({ key, flows: hit }));
+      return;
+    }
+    if (busy.current) return; // the running request picks up `wanted` when it ends
+    busy.current = true;
+    (async () => {
+      let k = key;
+      while (k) {
+        const flows = await fetchRange(k);
+        if (flows) {
+          cache.current.set(k, flows);
+          if (cache.current.size > 40) cache.current.delete(cache.current.keys().next().value!);
+          setResult({ key: k, flows });
+        }
+        const next = wanted.current;
+        k = next && next !== k && !cache.current.has(next) ? next : "";
+        if (next && cache.current.has(next)) setResult({ key: next, flows: cache.current.get(next)! });
+      }
+      busy.current = false;
+    })();
+  }, [key, unsupported]);
+
+  const of = result.key ? (result.key.split("-").map(Number) as [number, number]) : null;
   return {
-    flows: key ? data ?? [] : [],
-    loading: !!key && (isLoading || key !== debounced),
+    flows: key ? result.flows : [],
+    of: key ? of : null,
+    loading: !!key && result.key !== key && !unsupported,
     unsupported,
   };
 }
