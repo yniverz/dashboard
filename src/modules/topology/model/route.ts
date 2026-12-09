@@ -390,7 +390,31 @@ export type Router = ReturnType<typeof makeRouter>;
 
 /* ---------------- nudging ---------------- */
 
-type Seg = { r: number; s: number; horiz: boolean; at: number; lo: number; hi: number; score: number };
+type Seg = {
+  r: number;
+  s: number;
+  horiz: boolean;
+  at: number;
+  lo: number;
+  hi: number;
+  score: number;
+  /** Room before/after `at` along the side of the card this segment ends on (first/last segment only). */
+  port?: [number, number];
+};
+
+/** Room along the card side a route's end point sits on: [towards smaller, towards larger] coordinate. */
+function portRoom(rects: Rect[], p: Pt, horiz: boolean): [number, number] | undefined {
+  const e = 0.6;
+  for (const r of rects) {
+    if (horiz) {
+      // a horizontal end segment leaves a left/right side: it may move along y within that side
+      if ((Math.abs(p[0] - r.x) < e || Math.abs(p[0] - (r.x + r.w)) < e) && p[1] >= r.y - e && p[1] <= r.y + r.h + e)
+        return [p[1] - r.y - 4, r.y + r.h - p[1] - 4];
+    } else if ((Math.abs(p[1] - r.y) < e || Math.abs(p[1] - (r.y + r.h)) < e) && p[0] >= r.x - e && p[0] <= r.x + r.w + e)
+      return [p[0] - r.x - 4, r.x + r.w - p[0] - 4];
+  }
+  return undefined;
+}
 
 /** Free half-width of the channel around a segment (distance to the nearest card on either side). */
 function channel(rects: Rect[], horiz: boolean, at: number, lo: number, hi: number): [number, number] {
@@ -429,7 +453,14 @@ export function nudge(routes: Pt[][], rects: Rect[], keys?: string[]): void {
         // a route that turns away towards "smaller" at its later end belongs on the smaller side
         const forward = b >= a;
         const score = forward ? side(after) - side(before) : side(before) - side(after);
-        segs.push({ r, s, horiz, at, lo: Math.min(a, b), hi: Math.max(a, b), score });
+        // a segment that ends on a card may only spread along that card's side
+        const ends = [s === 0 ? p : null, s + 2 === pts.length ? q : null].filter((x): x is Pt => !!x);
+        let port: [number, number] | undefined;
+        for (const pt of ends) {
+          const room = portRoom(rects, pt, horiz);
+          if (room) port = port ? [Math.min(port[0], room[0]), Math.min(port[1], room[1])] : room;
+        }
+        segs.push({ r, s, horiz, at, lo: Math.min(a, b), hi: Math.max(a, b), score, port });
       }
     });
     const byLine = new Map<number, Seg[]>();
@@ -449,7 +480,12 @@ export function nudge(routes: Pt[][], rects: Rect[], keys?: string[]): void {
         if (routesIn.size > 1) {
           const lo = Math.min(...cl.map((x) => x.lo));
           const hi = Math.max(...cl.map((x) => x.hi));
-          const [b, a] = channel(rects, cl[0].horiz, cl[0].at, lo, hi);
+          let [b, a] = channel(rects, cl[0].horiz, cl[0].at, lo, hi);
+          for (const x of cl)
+            if (x.port) {
+              b = Math.min(b, x.port[0] + 2);
+              a = Math.min(a, x.port[1] + 2);
+            }
           const n = cl.length;
           const step = Math.min(LANE_MAX, (2 * Math.min(a, b) - 4) / n);
           if (step > 0.5) {
