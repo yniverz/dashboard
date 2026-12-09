@@ -10,6 +10,8 @@ import { CHIP_GAP, CHIP_H } from "@/modules/topology/model/layout";
 import { TopoNode } from "@/modules/topology/model/placement";
 import { formatBytes } from "@/modules/topology/model/traffic";
 
+const HIDDEN_HANDLE = "!opacity-0 !pointer-events-none !w-1 !h-1 !min-w-0 !min-h-0 !border-0";
+
 export type SiteNodeData = {
   title: string;
   subtitle: string;
@@ -27,6 +29,9 @@ export const SiteNode = ({ data }: NodeProps & { data: SiteNodeData }) => (
     )}
     data-testid={"topo-site"}
   >
+    {/* trunks (site-to-site traffic) attach to the box; the path is routed, the handles only make the edge valid */}
+    <Handle type={"target"} position={Position.Left} className={HIDDEN_HANDLE} />
+    <Handle type={"source"} position={Position.Right} className={HIDDEN_HANDLE} />
     <div className={"flex items-center gap-2"}>
       <span className={"text-[13px] font-semibold text-nb-gray-100"}>{data.title}</span>
       {!data.outside && (
@@ -117,7 +122,6 @@ const ServiceChip = ({ s }: { s: CardService }) => (
   </button>
 );
 
-const HIDDEN_HANDLE = "!opacity-0 !pointer-events-none !w-1 !h-1 !min-w-0 !min-h-0 !border-0";
 
 function NodeIcon({ n }: { n: TopoNode }) {
   if (n.kind === "res") return <ResourceIcon type={"host"} size={14} />;

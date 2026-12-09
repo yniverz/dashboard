@@ -476,7 +476,24 @@ export function nudge(routes: Pt[][], rects: Rect[], keys?: string[]): void {
 
 /* ---------------- drawing ---------------- */
 
-export type Drawn = { d: string; mid: Pt; deg: number };
+export type Drawn = { d: string; mid: Pt; deg: number; pts: Pt[] };
+
+/** Point and direction (degrees) at a fraction of the way along a route. */
+export function pointAt(pts: Pt[], frac: number): { p: Pt; deg: number } {
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  let left = total * Math.min(1, Math.max(0, frac));
+  for (let i = 1; i < pts.length; i++) {
+    const [p, q] = [pts[i - 1], pts[i]];
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (left <= l || i === pts.length - 1) {
+      const t = l ? Math.min(1, left / l) : 0;
+      return { p: [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t], deg: (Math.atan2(q[1] - p[1], q[0] - p[0]) * 180) / Math.PI };
+    }
+    left -= l;
+  }
+  return { p: pts[0], deg: 0 };
+}
 
 /** SVG path with rounded corners, plus the point and direction halfway along it. */
 export function drawRoute(pts: Pt[]): Drawn {
@@ -504,9 +521,10 @@ export function drawRoute(pts: Pt[]): Drawn {
         d,
         mid: [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t],
         deg: (Math.atan2(q[1] - p[1], q[0] - p[0]) * 180) / Math.PI,
+        pts,
       };
     }
     half -= l;
   }
-  return { d, mid: pts[0], deg: 0 };
+  return { d, mid: pts[0], deg: 0, pts };
 }

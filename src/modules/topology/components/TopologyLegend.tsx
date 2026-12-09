@@ -6,6 +6,8 @@ import React from "react";
 type Props = {
   pick: "svc" | "pol" | "grp" | "peer" | "net" | null;
   quiet: boolean;
+  /** Site-to-site traffic is drawn as trunks. */
+  trunks?: boolean;
   /** Distance from the bottom edge in px (room for the time strip). */
   bottom?: number;
 };
@@ -40,7 +42,7 @@ const Ring = ({ color }: { color: string }) => (
   />
 );
 
-export function TopologyLegend({ pick, quiet, bottom = 16 }: Props) {
+export function TopologyLegend({ pick, quiet, trunks, bottom = 16 }: Props) {
   const [open, setOpen] = React.useState(false); // collapsed by default (user 2026-12-07)
   const items: [React.ReactNode, string][] = [
     [
@@ -63,6 +65,11 @@ export function TopologyLegend({ pick, quiet, bottom = 16 }: Props) {
       "blocked packets",
     ],
   ];
+  if (trunks)
+    items.push([
+      <Line key={"k"} cls={"stroke-[#3fb37f]"} dash={"10 6"} w={5} />,
+      "site trunk: all traffic between two sites – hover for the connections, click to expand",
+    ]);
   if (quiet)
     items.push([
       <Line key={"q"} cls={"stroke-[#7b7f88]"} dash={"6 6"} />,

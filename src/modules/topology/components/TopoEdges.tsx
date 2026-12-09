@@ -4,8 +4,9 @@
 import { cn } from "@utils/helpers";
 import { EdgeProps, useInternalNode } from "@xyflow/react";
 import * as React from "react";
-import { Drawn } from "@/modules/topology/model/route";
-import { edgeDuration, edgeWidth, TrafficEdge } from "@/modules/topology/model/traffic";
+import { Drawn, pointAt } from "@/modules/topology/model/route";
+import { edgeDuration, edgeWidth, formatBytes, TrafficEdge } from "@/modules/topology/model/traffic";
+import { Trunk, trunkWidth } from "@/modules/topology/model/trunks";
 
 type Box = { x: number; y: number; w: number; h: number };
 
@@ -123,7 +124,43 @@ export const LegEdgeView = ({ source, target, data }: EdgeProps & { data: LegEdg
   );
 };
 
+export type TrunkEdgeData = { trunk: Trunk; dim: boolean; paused: boolean; path?: Drawn | null };
+
+/**
+ * All traffic between two sites as one line between their boxes: width = bytes, a chevron
+ * for each direction that carried traffic, the amount in the middle. Click expands it.
+ */
+export const TrunkEdgeView = ({ source, target, data }: EdgeProps & { data: TrunkEdgeData }) => {
+  const geo = useGeometry(source, target, data.path);
+  if (!geo) return null;
+  const [d, mx, my] = geo;
+  const t = data.trunk;
+  const tone = cn(t.quiet && "quiet", t.drops > 0 && t.conns === 0 && "blocked", data.dim && "dim");
+  const pts = data.path?.pts;
+  const fwd = pts ? pointAt(pts, 0.32) : null;
+  const back = pts ? pointAt(pts, 0.68) : null;
+  return (
+    <>
+      <path
+        d={d}
+        className={cn("topo-edge base trunk", tone, data.paused && "paused")}
+        strokeWidth={trunkWidth(t.bytes).toFixed(1)}
+        style={{ ["--d" as string]: `${edgeDuration(t.conns).toFixed(2)}s` }}
+      />
+      {fwd && t.ab > 0 && <Arrow x={fwd.p[0]} y={fwd.p[1]} deg={fwd.deg} className={cn("topo-edge base arrow", tone)} />}
+      {back && t.ba > 0 && (
+        <Arrow x={back.p[0]} y={back.p[1]} deg={back.deg + 180} className={cn("topo-edge base arrow", tone)} />
+      )}
+      <text x={mx} y={my - 8} textAnchor={"middle"} className={cn("topo-trunk-label", data.dim && "dim")}>
+        {formatBytes(t.bytes)} · {t.members.length}
+      </text>
+      <path d={d} fill={"none"} stroke={"transparent"} strokeWidth={18} className={"react-flow__edge-interaction"} />
+    </>
+  );
+};
+
 export const TOPO_EDGE_TYPES = {
   topoTraffic: TrafficEdgeView,
   topoLeg: LegEdgeView,
+  topoTrunk: TrunkEdgeView,
 };
