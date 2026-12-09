@@ -39,7 +39,15 @@ import { KIND_LABEL, TopologySelector } from "./components/TopologySelector";
 import { STRIP_HEIGHT, TopologyTimeStrip } from "./components/TopologyTimeStrip";
 import { CardNodeData, TOPO_NODE_TYPES } from "./components/TopoNodes";
 import { isPrivate } from "./model/ip";
-import { chipRows, chipsHeight, computeLayout, MAX_CHIPS, Rect } from "./model/layout";
+import {
+  chipRows,
+  chipsHeight,
+  computeLayout,
+  LAN_LABEL_H,
+  MAX_CHIPS,
+  Rect,
+  SITE_HEAD_H,
+} from "./model/layout";
 import { buildModel, placementSummary } from "./model/placement";
 import { Drawn, drawRoute, makeRouter, nudge, Pt } from "./model/route";
 import {
@@ -277,23 +285,57 @@ export function TopologyView({
   /** Card rectangles in canvas coordinates, and a router for them. */
   const router = React.useMemo(() => {
     const abs: Record<string, Rect> = {};
-    const boxAt = new Map(layout.boxes.map((b) => [b.id, b]));
+    const boxAt = new Map(layout.boxes.map((b, i) => [b.id, i]));
     for (const [id, r] of Object.entries(layout.rel)) {
-      const b = boxAt.get(r.box);
+      const b = layout.boxes[boxAt.get(r.box) ?? -1];
       if (b) abs[id] = { x: b.x + r.x, y: b.y + r.y, w: r.w, h: r.h };
     }
-    return makeRouter(abs);
+    // site boxes (crossing a foreign one is costly) and their title / LAN label areas
+    const boxes = layout.boxes.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h }));
+    const soft = layout.boxes.flatMap((b) => [
+      { x: b.x, y: b.y, w: b.w, h: SITE_HEAD_H },
+      ...(b.lan ? [{ x: b.x + b.lan.x, y: b.y + b.lan.y, w: b.lan.w, h: LAN_LABEL_H }] : []),
+    ]);
+    return makeRouter(abs, { boxes, soft }, (id) => boxAt.get(layout.rel[id]?.box ?? "") ?? -1);
   }, [layout]);
-  /** Routes for a list of node pairs: around the cards, overlapping lines spread apart. */
+  /** Routes for a list of node pairs: around the cards, overlapping lines spread apart in a fixed order. */
   const routeAll = React.useCallback(
     (pairs: { a: string; b: string }[]): (Drawn | null)[] => {
       const pts = pairs.map((p) => router.route(p.a, p.b));
-      const ok = pts.filter((x): x is Pt[] => !!x);
-      nudge(ok, router.rects);
+      const idx = pts.flatMap((x, i) => (x ? [i] : []));
+      nudge(
+        idx.map((i) => pts[i]!),
+        router.rects,
+        idx.map((i) => `${pairs[i].a}>${pairs[i].b}`),
+      );
       return pts.map((x) => (x ? drawRoute(x) : null));
     },
     [router],
   );
+
+  // Every traffic pair seen since the layout last changed is routed and given its lane once;
+  // the time window only decides which of them are drawn, so lines never swap lanes while
+  // scrubbing (new pairs re-plan the lanes once when they first appear).
+  const pairsNow = React.useMemo(() => {
+    const m = new Map<string, { a: string; b: string }>();
+    for (const x of [segs, aggSegs])
+      for (const sg of x) if (layout.rel[sg.a] && layout.rel[sg.b]) m.set(`${sg.a}>${sg.b}`, { a: sg.a, b: sg.b });
+    return m;
+  }, [segs, aggSegs, layout]);
+  const [known, setKnown] = React.useState<{ layout: typeof layout; pairs: Map<string, { a: string; b: string }> }>(
+    () => ({ layout, pairs: new Map() }),
+  );
+  if (known.layout !== layout || Array.from(pairsNow.keys()).some((k) => !known.pairs.has(k))) {
+    // render-phase update ("storing information from previous renders"): grows the set, or restarts on a new layout
+    const pairs = new Map(known.layout === layout ? known.pairs : []);
+    pairsNow.forEach((v, k) => pairs.set(k, v));
+    setKnown({ layout, pairs });
+  }
+  const lanes = React.useMemo(() => {
+    const keys = Array.from(known.pairs.keys()).sort();
+    const drawn = routeAll(keys.map((k) => known.pairs.get(k)!));
+    return new Map(keys.map((k, i) => [k, drawn[i]] as const));
+  }, [known, routeAll]);
 
   /* ---------- selection ---------- */
   const selection = React.useMemo(() => {
@@ -453,8 +495,7 @@ export function TopologyView({
     const out: Edge[] = [];
     const shown = (id: string) => !!layout.rel[id];
     const vis = edges.filter((e) => shown(e.a) && shown(e.b));
-    const paths = routeAll(vis);
-    vis.forEach((e, i) => {
+    vis.forEach((e) => {
       const dim =
         selection.active || (!!selNode && e.a !== selNode && e.b !== selNode);
       out.push({
@@ -462,7 +503,7 @@ export function TopologyView({
         source: e.a,
         target: e.b,
         type: "topoTraffic",
-        data: { edge: e, dim, paused: !live, path: paths[i] },
+        data: { edge: e, dim, paused: !live, path: lanes.get(e.id) ?? null },
         selectable: false,
       });
     });
@@ -486,7 +527,7 @@ export function TopologyView({
       });
     });
     return out;
-  }, [edges, selection, selNode, layout, live, pick, routeAll]);
+  }, [edges, selection, selNode, layout, live, pick, routeAll, lanes]);
 
   /* ---------- fit ---------- */
   const initialized = useNodesInitialized();

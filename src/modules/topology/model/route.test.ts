@@ -51,6 +51,40 @@ describe("edge routing", () => {
     for (const [p] of lines(one)) for (const [q] of lines(two)) expect(p[1]).not.toBe(q[1]);
   });
 
+  it("gives a route the same lane whatever order the routes come in", () => {
+    const r = makeRouter(rects);
+    const run = (order: string[]) => {
+      const routes: Record<string, Pt[]> = { ab: r.route("a", "b")!, cb: r.route("c", "b")!, ba: r.route("b", "a")! };
+      nudge(order.map((k) => routes[k]), r.rects, order);
+      return JSON.stringify(routes.ab);
+    };
+    expect(run(["ab", "cb", "ba"])).toBe(run(["ba", "ab", "cb"]));
+    expect(run(["cb", "ba", "ab"])).toBe(run(["ab", "cb", "ba"]));
+  });
+
+  it("goes around a site box that holds neither end", () => {
+    // three sites in a row; a route from the left one to the right one should not cut through the middle one
+    const cards = {
+      l: { x: 20, y: 60, w: 100, h: 40 },
+      m: { x: 220, y: 60, w: 100, h: 40 },
+      r: { x: 420, y: 60, w: 100, h: 40 },
+    };
+    const boxes = [
+      { x: 0, y: 0, w: 140, h: 120 },
+      { x: 200, y: 0, w: 140, h: 120 },
+      { x: 400, y: 0, w: 140, h: 120 },
+    ];
+    const box: Record<string, number> = { l: 0, m: 1, r: 2 };
+    const pts = makeRouter(cards, { boxes, soft: [] }, (id) => box[id]).route("l", "r")!;
+    const inMiddle = pts.slice(1).some((q, i) => {
+      const p = pts[i];
+      const mx = (p[0] + q[0]) / 2;
+      const my = (p[1] + q[1]) / 2;
+      return mx > 200 && mx < 340 && my > 0 && my < 120;
+    });
+    expect(inMiddle).toBe(false);
+  });
+
   it("simplifies and draws", () => {
     expect(
       simplify([
