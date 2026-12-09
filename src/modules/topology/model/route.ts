@@ -433,7 +433,7 @@ function channel(rects: Rect[], horiz: boolean, at: number, lo: number, hi: numb
  * Spreads overlapping collinear segments of different routes apart (in place).
  * Routes keep their shape: moving a segment moves the ends of its neighbours.
  */
-export function nudge(routes: Pt[][], rects: Rect[], keys?: string[]): void {
+export function nudge(routes: Pt[][], rects: Rect[], keys?: string[], laneMax = LANE_MAX): void {
   // ties keep a fixed order by key (not by position in the list), so lanes don't swap
   const tie = (a: number, b: number) => (keys ? (keys[a] < keys[b] ? -1 : keys[a] > keys[b] ? 1 : 0) : a - b);
   for (const horiz of [true, false]) {
@@ -487,7 +487,7 @@ export function nudge(routes: Pt[][], rects: Rect[], keys?: string[]): void {
               a = Math.min(a, x.port[1] + 2);
             }
           const n = cl.length;
-          const step = Math.min(LANE_MAX, (2 * Math.min(a, b) - 4) / n);
+          const step = Math.min(laneMax, (2 * Math.min(a, b) - 4) / n);
           if (step > 0.5) {
             cl.sort((x, y) => x.score - y.score || tie(x.r, y.r));
             cl.forEach((sg, i) => moves.push({ sg, off: (i - (n - 1) / 2) * step }));

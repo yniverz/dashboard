@@ -86,6 +86,8 @@ const fitPadding = (bottom: number) =>
     right: "24px",
     bottom: `${bottom}px`,
   }) as const;
+/** Distance between neighbouring trunks in a corridor (they are up to 10 px thick). */
+const TRUNK_LANE = 18;
 /** Remembers whether site-to-site traffic is drawn as trunks. */
 const TRUNKS_KEY = "netbird-topology-trunks";
 /** Remembers the window length. */
@@ -368,12 +370,25 @@ export function TopologyView({
     const keys = Array.from(pairs.keys()).sort();
     const pts = keys.map((k) => r.route(pairs.get(k)!.a, pairs.get(k)!.b));
     const idx = pts.flatMap((x, i) => (x ? [i] : []));
+    // trunks are up to 10 px thick: lanes up to TRUNK_LANE apart so they lie side by side
     nudge(
       idx.map((i) => pts[i]!),
       r.rects,
       idx.map((i) => keys[i]),
+      TRUNK_LANE,
     );
-    return new Map(keys.map((k, i) => [k, pts[i] ? drawRoute(pts[i]!) : null] as const));
+    return new Map(
+      keys.map(
+        (k, i) =>
+          [
+            k,
+            pts[i]
+              ? // labels at staggered points along the trunks, so parallel trunks don't stack them
+                { drawn: drawRoute(pts[i]!), labelAt: 0.3 + 0.4 * ((i * 0.618) % 1) }
+              : null,
+          ] as const,
+      ),
+    );
   }, [known, layout]);
 
   /* ---------- selection ---------- */
@@ -548,7 +563,13 @@ export function TopologyView({
         source: t.a,
         target: t.b,
         type: "topoTrunk",
-        data: { trunk: t, dim: selection.active || !!selNode, paused: !live, path: trunkLanes.get(t.key) ?? null },
+        data: {
+          trunk: t,
+          dim: selection.active || !!selNode,
+          paused: !live,
+          path: trunkLanes.get(t.key)?.drawn ?? null,
+          labelAt: trunkLanes.get(t.key)?.labelAt ?? 0.5,
+        },
         selectable: false,
         zIndex: 1,
       });

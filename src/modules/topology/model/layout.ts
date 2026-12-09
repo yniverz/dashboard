@@ -13,7 +13,8 @@ const HEAD = 56;
 /** Height of a site box's title + subtitle, and of a LAN area's label (lines avoid them). */
 export const SITE_HEAD_H = 46;
 export const LAN_LABEL_H = 22;
-const BOX_GAP = 40;
+/** Space between site boxes: the corridors where site-to-site lines and trunks run. */
+const BOX_GAP = 110;
 const MAX_COLS = 5;
 /** A site box may be this much taller than wide before it gets another column. */
 const TALL = 1.15;
