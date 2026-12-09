@@ -70,6 +70,7 @@ export function TopologyPage() {
       live={live}
       onLiveChange={setLive}
       liveHint={live ? liveHint : undefined}
+      trafficEnabled={canReadEvents}
     />
   );
 }

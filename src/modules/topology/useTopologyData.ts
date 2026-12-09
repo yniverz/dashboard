@@ -15,7 +15,7 @@ import { Policy } from "@/interfaces/Policy";
 import { ReverseProxy } from "@/interfaces/ReverseProxy";
 import { buildInput, toFlow, TopologyResponse } from "./model/adapters";
 import { parseSseBlock } from "./model/sse";
-import { TopoFlow, TopologyInput } from "./model/types";
+import { TimelineRow, TopoFlow, TopologyInput } from "./model/types";
 
 const config = loadConfig();
 
@@ -208,4 +208,180 @@ export function useTrafficStream(
 
   if (state === "unsupported") return state;
   return enabled && visible ? state : "off";
+}
+
+/* ---------------- [custom] long time ranges (server fork endpoints) ---------------- */
+
+type TimelineResponse = {
+  step: number;
+  oldest: number;
+  raw_since: number;
+  data: TimelineRow[];
+};
+/** Buckets per timeline request. */
+export const CHUNK_BUCKETS = 240;
+
+export type TimelineChunk = {
+  /** Step in minutes and chunk index: buckets start at (idx * CHUNK_BUCKETS + i) * step minutes. */
+  step: number;
+  idx: number;
+  rows: TimelineRow[];
+};
+
+export type TimelineState = {
+  /** Loaded chunks of the current step, by index. */
+  chunks: Map<number, TimelineChunk>;
+  /** Oldest data the server has (minute), null = unknown yet. */
+  oldest: number | null;
+  /** First minute with raw rows (finer than an hour). */
+  rawSince: number | null;
+  /** The server has no timeline endpoint (upstream image): only the raw last hour exists. */
+  unsupported: boolean;
+  loading: boolean;
+};
+
+const chunkSpan = (step: number) => step * CHUNK_BUCKETS;
+
+/**
+ * Loads the timeline chunks of `step` (minutes) that cover [from, to] (minutes), keeps them
+ * per step, and refreshes the newest chunk every minute while `live`.
+ */
+export function useTimeline(
+  enabled: boolean,
+  step: number,
+  from: number,
+  to: number,
+  newest: number,
+  live: boolean,
+): TimelineState {
+  const api = useApiCall<TimelineResponse>("/events/network-traffic", true);
+  const [store, setStore] = React.useState<{
+    chunks: Map<string, TimelineChunk & { at: number }>;
+    oldest: number | null;
+    rawSince: number | null;
+  }>(() => ({ chunks: new Map(), oldest: null, rawSince: null }));
+  /** Requests on the way (only read in effects and callbacks). */
+  const inflight = React.useRef(new Set<string>());
+  const [unsupported, setUnsupported] = React.useState(false);
+  // the newest chunk goes stale every minute while live
+  const [tick, setTick] = React.useState(0);
+  React.useEffect(() => {
+    if (!live || !enabled) return;
+    const t = setInterval(() => setTick((x) => x + 1), 60000);
+    return () => clearInterval(t);
+  }, [live, enabled]);
+
+  const span = chunkSpan(step);
+  const first = Math.floor(from / span);
+  const last = Math.floor(Math.min(to, newest) / span);
+  const newestIdx = Math.floor(newest / span);
+
+  const load = React.useEffectEvent((idx: number, key: string) => {
+    inflight.current.add(key);
+    const q = new URLSearchParams({
+      start_date: new Date(idx * span * 60000).toISOString(),
+      end_date: new Date((idx + 1) * span * 60000).toISOString(),
+      step: String(step * 60),
+    });
+    api
+      .get(`/timeline?${q}`)
+      .then((res) =>
+        setStore((s) => {
+          const chunks = new Map(s.chunks);
+          chunks.set(key, { step, idx, rows: res?.data ?? [], at: Date.now() });
+          return {
+            chunks,
+            oldest: res?.oldest ? Math.floor(res.oldest / 60000) : s.oldest,
+            rawSince: res?.raw_since ? Math.floor(res.raw_since / 60000) : s.rawSince,
+          };
+        }),
+      )
+      .catch((err: { code?: number }) => {
+        if (err?.code === 404 || err?.code === 405 || err?.code === 501) setUnsupported(true);
+      })
+      .finally(() => inflight.current.delete(key));
+  });
+
+  React.useEffect(() => {
+    if (!enabled || unsupported) return;
+    const now = Date.now();
+    for (let idx = first; idx <= last; idx++) {
+      const key = `${step}:${idx}`;
+      const have = store.chunks.get(key);
+      const stale = !!have && idx === newestIdx && live && now - have.at > 55000;
+      if ((have && !stale) || inflight.current.has(key)) continue;
+      // nothing before the oldest data
+      if (store.oldest !== null && (idx + 1) * span < store.oldest) continue;
+      load(idx, key);
+    }
+  }, [enabled, unsupported, step, first, last, newestIdx, live, span, store, tick]);
+
+  // still missing a chunk that should be there
+  let loading = false;
+  if (enabled && !unsupported)
+    for (let idx = first; idx <= last && !loading; idx++)
+      loading = !store.chunks.has(`${step}:${idx}`) && !(store.oldest !== null && (idx + 1) * span < store.oldest);
+
+  const chunks = React.useMemo(() => {
+    const m = new Map<number, TimelineChunk>();
+    store.chunks.forEach((c) => c.step === step && m.set(c.idx, c));
+    return m;
+  }, [store.chunks, step]);
+
+  return {
+    chunks,
+    oldest: store.oldest,
+    rawSince: store.rawSince,
+    unsupported,
+    loading,
+  };
+}
+
+/**
+ * Traffic summed over [from, to) minutes (`/events/network-traffic/aggregate`), as flows
+ * with t = from. Null range = nothing to load. The range is debounced so scrubbing only
+ * loads where the band comes to rest.
+ */
+export function useAggregateFlows(range: [number, number] | null): {
+  flows: TopoFlow[];
+  loading: boolean;
+  unsupported: boolean;
+} {
+  const api = useApiCall<TrafficPage>("/events/network-traffic", true);
+  const key = range ? `${range[0]}-${range[1]}` : "";
+  const [debounced, setDebounced] = React.useState(key);
+  React.useEffect(() => {
+    const t = setTimeout(() => setDebounced(key), 250);
+    return () => clearTimeout(t);
+  }, [key]);
+  const [unsupported, setUnsupported] = React.useState(false);
+  const { data, isLoading } = useSWR(
+    debounced && !unsupported ? ["topology-aggregate", debounced] : null,
+    async () => {
+      const [a, b] = debounced.split("-").map(Number);
+      const q = new URLSearchParams({
+        start_date: new Date(a * 60000).toISOString(),
+        end_date: new Date(b * 60000).toISOString(),
+      });
+      try {
+        const res = await api.get(`/aggregate?${q}`);
+        const out: TopoFlow[] = [];
+        for (const e of res?.data ?? []) {
+          const f = toFlow(e);
+          if (f) out.push(f);
+        }
+        return out;
+      } catch (err) {
+        const c = (err as { code?: number })?.code;
+        if (c === 404 || c === 405 || c === 501) setUnsupported(true);
+        return [];
+      }
+    },
+    { revalidateOnFocus: false, keepPreviousData: true, dedupingInterval: 30000 },
+  );
+  return {
+    flows: key ? data ?? [] : [],
+    loading: !!key && (isLoading || key !== debounced),
+    unsupported,
+  };
 }

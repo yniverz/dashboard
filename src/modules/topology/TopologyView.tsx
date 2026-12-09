@@ -6,7 +6,6 @@
 import "@xyflow/react/dist/style.css";
 import "./topology.css";
 import { SelectDropdown } from "@components/select/SelectDropdown";
-import { Slider } from "@components/Slider";
 import { cn } from "@utils/helpers";
 import {
   Background,
@@ -19,7 +18,6 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import {
-  ChartAreaIcon,
   ChevronDownIcon,
   InfoIcon,
   LayersIcon,
@@ -41,8 +39,9 @@ import { KIND_LABEL, TopologySelector } from "./components/TopologySelector";
 import { STRIP_HEIGHT, TopologyTimeStrip } from "./components/TopologyTimeStrip";
 import { CardNodeData, TOPO_NODE_TYPES } from "./components/TopoNodes";
 import { isPrivate } from "./model/ip";
-import { computeLayout } from "./model/layout";
+import { chipRows, chipsHeight, computeLayout, MAX_CHIPS, Rect } from "./model/layout";
 import { buildModel, placementSummary } from "./model/placement";
+import { Drawn, drawRoute, makeRouter, nudge, Pt } from "./model/route";
 import {
   buildServices,
   groupNodes,
@@ -64,8 +63,10 @@ import {
   TrafficEdge,
 } from "./model/traffic";
 import { TopoFlow, TopologyInput } from "./model/types";
+import { useAggregateFlows } from "./useTopologyData";
 
 export const WINDOW_MINUTES = 2;
+/** Minutes of raw traffic events the page keeps (older windows are summed by the server). */
 export const REPLAY_SPAN = 60;
 /** Room for the toolbar above the map (and the time strip below it). */
 const fitPadding = (bottom: number) =>
@@ -75,8 +76,8 @@ const fitPadding = (bottom: number) =>
     right: "24px",
     bottom: `${bottom}px`,
   }) as const;
-/** Remembers whether the detailed time strip or the compact slider is shown. */
-const STRIP_KEY = "netbird-topology-time-strip";
+/** Remembers the window length. */
+const SPAN_KEY = "netbird-topology-window";
 /** The info box collapses to a chip after this long. */
 const INFO_COLLAPSE_MS = 3000;
 
@@ -92,6 +93,8 @@ type Props = {
   onLiveChange: (live: boolean) => void;
   /** "now" for the time axis, ms; defaults to the newest flow. */
   now?: number;
+  /** Traffic events may be read: the time strip loads older traffic from the server. */
+  trafficEnabled?: boolean;
 };
 
 const tf = (ms: number) =>
@@ -105,6 +108,7 @@ export function TopologyView({
   live,
   onLiveChange,
   now,
+  trafficEnabled = true,
 }: Props) {
   const { resolvedTheme } = useTheme();
   const rf = useReactFlow();
@@ -123,9 +127,10 @@ export function TopologyView({
     e: TrafficEdge;
   } | null>(null);
   const fitRef = React.useRef<(duration?: number) => void>(() => {});
-  const [strip, showStrip] = useLocalStorage<boolean>(STRIP_KEY, false);
-  /** Distance of the bottom controls from the canvas edge. */
-  const bottomOff = strip ? STRIP_HEIGHT + 28 : 16;
+  const [spanStored, setSpan] = useLocalStorage<number>(SPAN_KEY, WINDOW_MINUTES);
+  const span = Math.max(1, Math.round(Number(spanStored) || WINDOW_MINUTES));
+  /** Distance of the bottom controls from the canvas edge (above the time strip). */
+  const bottomOff = STRIP_HEIGHT + 28;
   const [infoOpen, setInfoOpen] = React.useState(true);
   const infoHover = React.useRef(false);
   const infoDue = React.useRef(false);
@@ -165,21 +170,33 @@ export function TopologyView({
   const [mountedAt] = React.useState(() => Date.now());
   const range = minuteRange(segs);
   const newest = range ? range[1] : Math.floor((now ?? mountedAt) / 60000);
-  const oldest = Math.max(
-    range ? range[0] : newest - REPLAY_SPAN,
-    newest - REPLAY_SPAN,
+  /** First minute the raw events (last hour + stream) cover. */
+  const rawFrom = newest - REPLAY_SPAN + 1;
+  const end = live || pos === null ? newest : Math.min(pos, newest);
+  const w = React.useMemo(() => ({ end, span }), [end, span]);
+  // the part of the window before the raw hour is summed by the server
+  const start = end - span + 1;
+  const agg = useAggregateFlows(start < rawFrom ? [start, Math.min(end + 1, rawFrom)] : null);
+  const winSegs = React.useMemo(() => {
+    if (!agg.flows.length) return segs;
+    return [...buildSegments(model, agg.flows), ...segs];
+  }, [agg.flows, model, segs]);
+  const winSvcMap = React.useMemo(
+    () =>
+      winSegs === segs
+        ? svcMap
+        : new Map(winSegs.map((s) => [s, svcMap.get(s) ?? segmentServices(services, s)] as const)),
+    [winSegs, segs, svcMap, services],
   );
-  const end =
-    live || pos === null ? newest : Math.min(Math.max(pos, oldest), newest);
-  const w = React.useMemo(() => ({ end, span: WINDOW_MINUTES }), [end]);
+  const winServicesOf = React.useCallback((s: Segment) => winSvcMap.get(s) ?? [], [winSvcMap]);
   const edges = React.useMemo(
     () =>
       aggregateWindow(
-        segs,
+        winSegs,
         { ...w, quietGroup: quiet || undefined },
-        servicesOf,
+        winServicesOf,
       ),
-    [segs, w, quiet, servicesOf],
+    [winSegs, w, quiet, winServicesOf],
   );
   const scrubTo = React.useCallback(
     (v: number) => {
@@ -194,8 +211,8 @@ export function TopologyView({
     [newest, onLiveChange],
   );
   const live$ = React.useMemo(
-    () => liveByService(segs, w, servicesOf),
-    [segs, w, servicesOf],
+    () => liveByService(winSegs, w, winServicesOf),
+    [winSegs, w, winServicesOf],
   );
 
   /* ---------- layout ---------- */
@@ -222,9 +239,39 @@ export function TopologyView({
       if (t) clearTimeout(t);
     };
   }, []);
+  /** Extra card height for the service chips (only with the resources shown; proxies keep a count). */
+  const chipExtra = React.useCallback(
+    (id: string) => {
+      const n = model.nodes[id];
+      if (!showResources || !n || n.kind === "proxy") return 0;
+      return chipsHeight(chipRows((servicesAt.get(id) ?? []).length));
+    },
+    [model, showResources, servicesAt],
+  );
   const layout = React.useMemo(
-    () => computeLayout(model, { showResources, aspect }),
-    [model, showResources, aspect],
+    () => computeLayout(model, { showResources, aspect, extra: (n) => chipExtra(n.id) }),
+    [model, showResources, aspect, chipExtra],
+  );
+
+  /** Card rectangles in canvas coordinates, and a router for them. */
+  const router = React.useMemo(() => {
+    const abs: Record<string, Rect> = {};
+    const boxAt = new Map(layout.boxes.map((b) => [b.id, b]));
+    for (const [id, r] of Object.entries(layout.rel)) {
+      const b = boxAt.get(r.box);
+      if (b) abs[id] = { x: b.x + r.x, y: b.y + r.y, w: r.w, h: r.h };
+    }
+    return makeRouter(abs);
+  }, [layout]);
+  /** Routes for a list of node pairs: around the cards, overlapping lines spread apart. */
+  const routeAll = React.useCallback(
+    (pairs: { a: string; b: string }[]): (Drawn | null)[] => {
+      const pts = pairs.map((p) => router.route(p.a, p.b));
+      const ok = pts.filter((x): x is Pt[] => !!x);
+      nudge(ok, router.rects);
+      return pts.map((x) => (x ? drawRoute(x) : null));
+    },
+    [router],
   );
 
   /* ---------- selection ---------- */
@@ -236,11 +283,11 @@ export function TopologyView({
     let box: string | null = null;
     if (pick?.t === "svc") {
       const s = services.find((x) => x.id === pick.id);
-      if (s) legs = servicePath(model, s, segs, w, servicesOf);
+      if (s) legs = servicePath(model, s, winSegs, w, winServicesOf);
     } else if (pick?.t === "pol") {
       const p = input.policies.find((x) => x.id === pick.id);
       if (p) {
-        policy = policyLegs(model, groupsById, p, segs, w);
+        policy = policyLegs(model, groupsById, p, winSegs, w);
         legs = policy.legs;
         policy.src.forEach((id) => ((cls[id] = "src"), ids.add(id)));
         policy.dst.forEach((id) => ((cls[id] = "dst"), ids.add(id)));
@@ -260,7 +307,7 @@ export function TopologyView({
       ids.add(l.b);
     }
     return { ids, cls, legs, policy, box, active: !!pick && pick.t !== "peer" };
-  }, [pick, services, model, segs, w, servicesOf, input.policies, groupsById]);
+  }, [pick, services, model, winSegs, w, winServicesOf, input.policies, groupsById]);
 
   const selNode = pick?.t === "peer" ? pick.id : node;
 
@@ -346,7 +393,27 @@ export function TopologyView({
           ? `${n.geo} · ${n.conn ?? ""}`
           : n.conn ?? n.sub
         : n.sub;
-      const data: CardNodeData = { node: n, state, badge, subtitle };
+      const extra = chipExtra(n.id);
+      const all = extra ? [...(servicesAt.get(n.id) ?? [])].sort((a, b) => a.domain.localeCompare(b.domain)) : [];
+      const listed = all.length > MAX_CHIPS ? all.slice(0, MAX_CHIPS) : all;
+      const data: CardNodeData = {
+        node: n,
+        state,
+        badge,
+        subtitle,
+        headH: r.h - extra,
+        services: listed.map((sv) => ({
+          id: sv.id,
+          domain: sv.domain,
+          port: sv.l4
+            ? `${sv.mode} :${sv.listen_port ?? ""}`
+            : Array.from(new Set(sv.tg.filter((t) => t.node === n.id).map((t) => `:${t.port}`))).join(" "),
+          access: sv.access,
+          live: live$[sv.domain] ?? 0,
+          picked: pick?.t === "svc" && pick.id === sv.id,
+        })),
+        more: all.length - listed.length,
+      };
       out.push({
         id: n.id,
         type: "topoCard",
@@ -358,14 +425,15 @@ export function TopologyView({
       });
     }
     return out;
-  }, [layout, model, selection, selNode, edges, services, servicesAt]);
+  }, [layout, model, selection, selNode, edges, services, servicesAt, chipExtra, live$, pick]);
 
   /* ---------- React Flow edges ---------- */
   const rfEdges = React.useMemo<Edge[]>(() => {
     const out: Edge[] = [];
     const shown = (id: string) => !!layout.rel[id];
-    for (const e of edges) {
-      if (!shown(e.a) || !shown(e.b)) continue;
+    const vis = edges.filter((e) => shown(e.a) && shown(e.b));
+    const paths = routeAll(vis);
+    vis.forEach((e, i) => {
       const dim =
         selection.active || (!!selNode && e.a !== selNode && e.b !== selNode);
       out.push({
@@ -373,12 +441,13 @@ export function TopologyView({
         source: e.a,
         target: e.b,
         type: "topoTraffic",
-        data: { edge: e, dim, paused: !live },
+        data: { edge: e, dim, paused: !live, path: paths[i] },
         selectable: false,
       });
-    }
-    for (const l of selection.legs) {
-      if (!shown(l.a) || !shown(l.b)) continue;
+    });
+    const legs = selection.legs.filter((l) => shown(l.a) && shown(l.b));
+    const legPaths = routeAll(legs);
+    legs.forEach((l, i) => {
       out.push({
         id: `l:${l.a}>${l.b}`,
         source: l.a,
@@ -389,20 +458,21 @@ export function TopologyView({
           live: l.live,
           unseen: l.unseen,
           kind: l.kind ?? (pick?.t === "pol" ? "policy" : undefined),
+          path: legPaths[i],
         },
         selectable: false,
         zIndex: 5,
       });
-    }
+    });
     return out;
-  }, [edges, selection, selNode, layout, live, pick]);
+  }, [edges, selection, selNode, layout, live, pick, routeAll]);
 
   /* ---------- fit ---------- */
   const initialized = useNodesInitialized();
   const fitKey = `${layout.boxes
     .map((b) => `${b.id}:${b.x},${b.y},${b.w},${b.h}`)
     .join("|")}`;
-  const fitBottom = strip ? STRIP_HEIGHT + 40 : 24;
+  const fitBottom = STRIP_HEIGHT + 40;
   const fit = React.useCallback(
     (duration = 0) =>
       rf.fitView({ padding: fitPadding(fitBottom), duration }),
@@ -418,6 +488,16 @@ export function TopologyView({
     return () => cancelAnimationFrame(t);
   }, [initialized, fitKey, fit]);
 
+  const clickNode = (id: string) => {
+    const t = model.nodes[id];
+    if (!t) return;
+    if (t.kind === "peer" || t.kind === "proxy") {
+      choosePick(pick?.t === "peer" && pick.id === id ? null : { t: "peer", id });
+    } else {
+      setPick(null);
+      setNode(node === id ? null : id);
+    }
+  };
   const choosePick = (p: Pick | null) => {
     setPick(p);
     setNode(p?.t === "peer" ? p.id : null);
@@ -430,6 +510,7 @@ export function TopologyView({
         );
     }
   };
+
 
   const items = React.useMemo(
     () => selectorItems(model, input, services, live$),
@@ -478,19 +559,12 @@ export function TopologyView({
           elementsSelectable={false}
           minZoom={0.1}
           maxZoom={2.5}
-          onNodeClick={(_, n) => {
-            const t = model.nodes[n.id];
-            if (!t) return;
-            if (t.kind === "peer" || t.kind === "proxy") {
-              choosePick(
-                pick?.t === "peer" && pick.id === n.id
-                  ? null
-                  : { t: "peer", id: n.id },
-              );
-            } else {
-              setPick(null);
-              setNode(node === n.id ? null : n.id);
-            }
+          onNodeClick={(ev, n) => {
+            // a service chip inside the card selects that service
+            const chip = (ev.target as HTMLElement).closest<HTMLElement>("[data-svc]");
+            const id = chip?.dataset.svc;
+            if (id) choosePick(pick?.t === "svc" && pick.id === id ? null : { t: "svc", id });
+            else clickNode(n.id);
           }}
           onPaneClick={() => {
             setNode(null);
@@ -528,53 +602,6 @@ export function TopologyView({
           }
         >
           {header}
-          {/* time controls first: their width never changes, so scrubbing can't reflow the toolbar */}
-          <div
-            className={cn(
-              "flex h-[40px] shrink-0 items-center gap-3 rounded-md border border-nb-gray-800 bg-nb-gray-920 px-3 text-nb-gray-400",
-              strip && "hidden",
-            )}
-          >
-            <button
-              type={"button"}
-              onClick={() => showStrip(true)}
-              className={"flex items-center gap-3 hover:text-nb-gray-200"}
-              title={"Show traffic per site over the last hour"}
-              data-testid={"topo-strip-open"}
-            >
-              <span className={"text-xs"}>Window</span>
-              <b
-                className={
-                  "text-xs font-semibold tabular-nums text-nb-gray-100"
-                }
-                data-testid={"topo-window"}
-              >
-                {tf((end - WINDOW_MINUTES + 1) * 60000)}–
-                {tf((end + 1) * 60000)}
-              </b>
-            </button>
-            <Slider
-              className={"w-[150px]"}
-              min={oldest}
-              max={newest}
-              step={1}
-              value={[end]}
-              onValueChange={([v]) => {
-                setPos(v);
-                onLiveChange(v >= newest);
-              }}
-              aria-label={"Replay position"}
-            />
-            <button
-              type={"button"}
-              onClick={() => showStrip(true)}
-              className={"text-nb-gray-400 hover:text-nb-gray-100"}
-              title={"Show traffic per site over the last hour"}
-              aria-label={"Show the detailed time strip"}
-            >
-              <ChartAreaIcon size={15} />
-            </button>
-          </div>
           <button
             type={"button"}
             onClick={() => {
@@ -741,6 +768,9 @@ export function TopologyView({
               </li>
             )}
             {!flows.length && <li>No traffic events in the last hour.</li>}
+            {agg.unsupported && (
+              <li>Older traffic needs the server&apos;s timeline endpoints – only the last hour is shown.</li>
+            )}
           </ul>
         </div>
       )}
@@ -765,19 +795,22 @@ export function TopologyView({
         bottom={bottomOff}
       />
 
-      {strip && (
-        <TopologyTimeStrip
-          model={model}
-          segs={segs}
-          oldest={oldest}
-          newest={newest}
-          end={end}
-          windowMinutes={WINDOW_MINUTES}
-          live={live}
-          onChange={scrubTo}
-          onClose={() => showStrip(false)}
-        />
-      )}
+      <TopologyTimeStrip
+        model={model}
+        segs={segs}
+        rawFrom={rawFrom}
+        newest={newest}
+        end={end}
+        span={span}
+        live={live}
+        onChange={scrubTo}
+        onSpanChange={(m, e) => {
+          setSpan(m);
+          scrubTo(e);
+        }}
+        busy={agg.loading}
+        enabled={trafficEnabled}
+      />
 
       {tip && (
         <div
