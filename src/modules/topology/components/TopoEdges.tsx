@@ -124,7 +124,14 @@ export const LegEdgeView = ({ source, target, data }: EdgeProps & { data: LegEdg
   );
 };
 
-export type TrunkEdgeData = { trunk: Trunk; dim: boolean; paused: boolean; path?: Drawn | null };
+export type TrunkEdgeData = {
+  trunk: Trunk;
+  dim: boolean;
+  paused: boolean;
+  path?: Drawn | null;
+  /** Where along the trunk its label sits (0–1). */
+  labelAt?: number;
+};
 
 /**
  * All traffic between two sites as one line between their boxes: width = bytes, a chevron
@@ -151,9 +158,22 @@ export const TrunkEdgeView = ({ source, target, data }: EdgeProps & { data: Trun
       {back && t.ba > 0 && (
         <Arrow x={back.p[0]} y={back.p[1]} deg={back.deg + 180} className={cn("topo-edge base arrow", tone)} />
       )}
-      <text x={mx} y={my - 8} textAnchor={"middle"} className={cn("topo-trunk-label", data.dim && "dim")}>
-        {formatBytes(t.bytes)} · {t.members.length}
-      </text>
+      {(() => {
+        // beside a vertical stretch, above a horizontal one
+        const at = pts ? pointAt(pts, data.labelAt ?? 0.5) : { p: [mx, my] as [number, number], deg: 0 };
+        const vertical = Math.abs(Math.sin((at.deg * Math.PI) / 180)) > 0.7;
+        const off = trunkWidth(t.bytes) / 2 + 6;
+        return (
+          <text
+            x={vertical ? at.p[0] + off : at.p[0]}
+            y={vertical ? at.p[1] + 4 : at.p[1] - off}
+            textAnchor={vertical ? "start" : "middle"}
+            className={cn("topo-trunk-label", data.dim && "dim")}
+          >
+            {formatBytes(t.bytes)} · {t.members.length}
+          </text>
+        );
+      })()}
       <path d={d} fill={"none"} stroke={"transparent"} strokeWidth={18} className={"react-flow__edge-interaction"} />
     </>
   );
