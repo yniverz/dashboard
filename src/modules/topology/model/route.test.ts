@@ -85,6 +85,26 @@ describe("edge routing", () => {
     expect(inMiddle).toBe(false);
   });
 
+  it("keeps the ends of many lines from one card on that card's side", () => {
+    // a busy hub (like the reverse proxy) with 30 targets to its left: all lines leave the same port
+    const cards: Record<string, { x: number; y: number; w: number; h: number }> = {
+      hub: { x: 600, y: 300, w: 180, h: 40 },
+    };
+    for (let i = 0; i < 30; i++) cards[`t${i}`] = { x: 0, y: i * 60, w: 180, h: 40 };
+    const r = makeRouter(cards);
+    const keys = Object.keys(cards).filter((k) => k !== "hub");
+    const routes = keys.map((k) => r.route("hub", k)!);
+    nudge(routes, r.rects, keys);
+    const hub = cards.hub;
+    for (const pts of routes) {
+      const [x, y] = pts[0];
+      const onSide =
+        ((x === hub.x || x === hub.x + hub.w) && y >= hub.y && y <= hub.y + hub.h) ||
+        ((y === hub.y || y === hub.y + hub.h) && x >= hub.x && x <= hub.x + hub.w);
+      expect(onSide).toBe(true);
+    }
+  });
+
   it("simplifies and draws", () => {
     expect(
       simplify([
