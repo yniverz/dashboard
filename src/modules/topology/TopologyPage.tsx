@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import * as React from "react";
 import Skeleton from "react-loading-skeleton";
 import { usePermissions } from "@/contexts/PermissionsProvider";
+import { useAccount } from "@/modules/account/useAccount";
 import { FlowSelector, TOPOLOGY_VIEW } from "@/modules/control-center/header/FlowSelector";
 import { TopoFlow } from "./model/types";
 import { TopologyView } from "./TopologyView";
@@ -20,6 +21,7 @@ export function TopologyPage() {
   const { permission } = usePermissions();
   const canReadEvents = !!permission?.events?.read;
   const { input } = useTopologyInput();
+  const account = useAccount();
   const [live, setLive] = React.useState(true);
   const { flows: history } = useTrafficHistory(canReadEvents, !live);
   const [streamed, setStreamed] = React.useState<TopoFlow[]>([]);
@@ -71,6 +73,7 @@ export function TopologyPage() {
       onLiveChange={setLive}
       liveHint={live ? liveHint : undefined}
       trafficEnabled={canReadEvents}
+      reportIntervalSec={account?.settings?.extra?.network_traffic_interval_seconds ?? 60}
     />
   );
 }

@@ -54,11 +54,11 @@ import {
   serviceIndex,
   servicePath,
 } from "./model/selection";
+import { completeMinute } from "./model/timeline";
 import {
   aggregateWindow,
   buildSegments,
   formatBytes,
-  minuteRange,
   Segment,
   TrafficEdge,
 } from "./model/traffic";
@@ -91,8 +91,10 @@ type Props = {
   /** Live (follow the newest minute) vs. replay; lifted so the page can pause the stream. */
   live: boolean;
   onLiveChange: (live: boolean) => void;
-  /** "now" for the time axis, ms; defaults to the newest flow. */
+  /** Fixed "now" for the time axis, ms (tests); defaults to the clock. */
   now?: number;
+  /** Seconds between a client's traffic reports (account setting, default 60): sets how far "live" lags. */
+  reportIntervalSec?: number;
   /** Traffic events may be read: the time strip loads older traffic from the server. */
   trafficEnabled?: boolean;
 };
@@ -109,6 +111,7 @@ export function TopologyView({
   onLiveChange,
   now,
   trafficEnabled = true,
+  reportIntervalSec = 60,
 }: Props) {
   const { resolvedTheme } = useTheme();
   const rf = useReactFlow();
@@ -167,9 +170,17 @@ export function TopologyView({
   );
 
   /* ---------- time ---------- */
-  const [mountedAt] = React.useState(() => Date.now());
-  const range = minuteRange(segs);
-  const newest = range ? range[1] : Math.floor((now ?? mountedAt) / 60000);
+  // "Live" is the newest *complete* minute: every client sends a minute's traffic only once its
+  // own report window (reportIntervalSec, any phase) has closed, so the last minutes are always
+  // missing part of the network. Minute m is complete at (m + 1) min + interval + delivery.
+  const [tick, setTick] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    if (now !== undefined) return;
+    const t = setInterval(() => setTick(Date.now()), 5000);
+    return () => clearInterval(t);
+  }, [now]);
+  const clock = now ?? tick;
+  const newest = completeMinute(clock, reportIntervalSec);
   /** First minute the raw events (last hour + stream) cover. */
   const rawFrom = newest - REPLAY_SPAN + 1;
   const end = live || pos === null ? newest : Math.min(pos, newest);
@@ -806,6 +817,7 @@ export function TopologyView({
       />
 
       <TopologyTimeStrip
+        nowAt={clock / 60000}
         model={model}
         segs={segs}
         rawFrom={rawFrom}

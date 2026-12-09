@@ -4,6 +4,7 @@ import { buildInput, toFlow } from "./adapters";
 import { buildModel } from "./placement";
 import {
   byteGridlines,
+  completeMinute,
   countsOnce,
   logShare,
   OUTSIDE_KEY,
@@ -80,6 +81,16 @@ describe("time strip series", () => {
     // slots follow the networks, so colours don't change when a site has no traffic
     const slots = s.keys.filter((k) => k.slot >= 0).map((k) => k.slot);
     expect([...slots].sort((a, b) => a - b)).toEqual(slots);
+  });
+
+  it("puts live at the newest minute every client has reported", () => {
+    const at = (hms: string) => Date.parse(`2026-12-09T${hms}Z`);
+    const min = (hms: string) => Math.floor(at(hms) / 60000);
+    // minute 10:03 ends 10:04; its last 60 s window is sent by 10:05:00 + 15 s delivery
+    expect(completeMinute(at("10:05:15"), 60)).toBe(min("10:03:00"));
+    expect(completeMinute(at("10:05:14"), 60)).toBe(min("10:02:00"));
+    // longer report interval = further behind
+    expect(completeMinute(at("10:05:15"), 120)).toBe(min("10:02:00"));
   });
 
   it("picks readable tick steps", () => {
