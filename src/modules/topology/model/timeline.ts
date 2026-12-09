@@ -157,6 +157,16 @@ export function bucketStep(pxPerMinute: number, minPx = 3): number {
   return 1440;
 }
 
+/** Seconds after a report window closes until its rows are stored (send + receive). */
+export const REPORT_DELIVERY_S = 15;
+
+/**
+ * Newest minute every client has reported by `nowMs`: a minute's last window starts just
+ * before its end and is sent one interval later (+ delivery).
+ */
+export const completeMinute = (nowMs: number, intervalS = 60) =>
+  Math.floor((nowMs - (Math.max(10, intervalS) + REPORT_DELIVERY_S) * 1000) / 60000) - 1;
+
 /** Local UTC offset in minutes (so ticks fall on local hours and midnights). */
 export const tzOffsetMinutes = (atMs = Date.now()) => -new Date(atMs).getTimezoneOffset();
 /**

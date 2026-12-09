@@ -72,3 +72,16 @@ export function historyApi(events: TrafficEvent[], now: number) {
 
   return { timeline, aggregate };
 }
+
+/**
+ * Lets Date.now() run from `at` (the fixture's "now") instead of the real clock; returns the
+ * undo for a story's beforeEach. Only Date.now is shifted.
+ */
+export function shiftClock(at: number) {
+  const real = Date.now.bind(Date);
+  const offset = at - real();
+  Date.now = () => real() + offset;
+  return () => {
+    Date.now = real;
+  };
+}

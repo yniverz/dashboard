@@ -50,7 +50,10 @@ type Props = {
   segs: Segment[];
   /** First minute the raw segments cover. */
   rawFrom: number;
+  /** Newest complete minute (= live): all clients have reported it. */
   newest: number;
+  /** The clock, in (fractional) minutes: the stretch after `newest` is still being reported. */
+  nowAt: number;
   /** Last minute of the shown window (inclusive) and its length in minutes. */
   end: number;
   span: number;
@@ -93,6 +96,7 @@ export function TopologyTimeStrip({
   segs,
   rawFrom,
   newest,
+  nowAt,
   end,
   span: W,
   live,
@@ -136,7 +140,8 @@ export function TopologyTimeStrip({
   // quantised so the curve is rebuilt only every few buckets of scrolling
   const q = step * 40;
   const drawFrom = Math.floor((centre - half * 1.6) / q) * q;
-  const drawTo = Math.min(Math.ceil((centre + half * 1.6) / q) * q, Math.ceil((newest + 1) / step) * step);
+  const nowMin = Math.floor(nowAt);
+  const drawTo = Math.min(Math.ceil((centre + half * 1.6) / q) * q, Math.ceil((nowMin + 1) / step) * step);
   const tl = useTimeline(enabled, step, drawFrom - step * CHUNK_BUCKETS * 0.25, drawTo, newest, live);
   /** Oldest minute that can be reached. */
   const lowest = Math.min(rawFrom, tl.unsupported || tl.oldest === null ? rawFrom : tl.oldest);
@@ -156,26 +161,36 @@ export function TopologyTimeStrip({
   const y = (v: number) => PLOT_H - logShare(v, max) * (PLOT_H - PLOT_TOP);
 
   /* ---------- lines ---------- */
+  // complete buckets end at the live edge (newest + 1); the ones after are still being reported
   const lines = React.useMemo(() => {
     const path = d3line<[number, number]>().curve(curveMonotoneX);
-    const last = Math.floor((newest + 1 - series.from) / step); // no buckets after now
+    const done = Math.floor((newest + 1 - series.from) / step); // buckets fully before the live edge
+    const upto = Math.floor((nowMin - series.from) / step); // no buckets after now
     return series.keys
       .map((k, ki) => {
         const pts = series.values[ki]
-          .slice(0, Math.max(0, last + 1))
+          .slice(0, Math.max(0, upto + 1))
           .map((v, i) => [xc(series.from + (i + 0.5) * step), y(v)] as [number, number]);
-        const d = path(pts) ?? "";
-        const first = pts[0]?.[0] ?? 0;
-        const lastX = pts[pts.length - 1]?.[0] ?? 0;
-        return { k, d, fill: `${d}L${lastX},${PLOT_H}L${first},${PLOT_H}Z` };
+        const solid = pts.slice(0, Math.max(0, done));
+        const d = path(solid) ?? "";
+        const first = solid[0]?.[0] ?? 0;
+        const lastX = solid[solid.length - 1]?.[0] ?? 0;
+        // the partial stretch joins the solid line at its last point
+        const partial = pts.slice(Math.max(0, done - 1));
+        return {
+          k,
+          d,
+          fill: `${d}L${lastX},${PLOT_H}L${first},${PLOT_H}Z`,
+          partial: partial.length > 1 ? path(partial) ?? "" : "",
+        };
       })
       .reverse(); // first site drawn last = on top
     // xc/y only depend on ppm, newest and max
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [series, ppm, newest, max, step]);
+  }, [series, ppm, newest, nowMin, max, step]);
 
   const tstep = tickStep(ppm);
-  const ticks = rulerTicks(Math.max(drawFrom, lowest), newest + 1, ppm, tstep, tz);
+  const ticks = rulerTicks(Math.max(drawFrom, lowest), nowMin + 1, ppm, tstep, tz);
 
   /* ---------- the tape follows input 1:1; React only snaps it ---------- */
   const geo = React.useRef({ ppm, newest, lowest, cx, end, onChange, W });
@@ -319,7 +334,7 @@ export function TopologyTimeStrip({
   };
   const winBytes = series.values.map((row) => row.reduce((t, v, i) => t + v * inWin(i), 0));
   const hb =
-    hover && !dragging && hover.u >= series.from && hover.u < Math.min(series.to, newest + 1)
+    hover && !dragging && hover.u >= series.from && hover.u < Math.min(series.to, nowMin + 1)
       ? Math.floor((hover.u - series.from) / step)
       : -1;
   const hm = hb >= 0 ? series.from + hb * step : null;
@@ -575,6 +590,30 @@ export function TopologyTimeStrip({
                     strokeLinecap={"round"}
                   />
                 ))}
+                {/* still being reported: faded, dashed, behind a veil; not selectable as a window */}
+                {lines.map(({ k, partial }) =>
+                  partial ? (
+                    <path
+                      key={`p-${k.id || "o"}`}
+                      d={partial}
+                      fill={"none"}
+                      stroke={colorOf(k)}
+                      strokeWidth={1.2}
+                      strokeDasharray={"2 3"}
+                      opacity={0.45}
+                    />
+                  ) : null,
+                )}
+                <rect
+                  x={xc(newest + 1)}
+                  y={PLOT_TOP - 6}
+                  width={Math.max(0, xc(nowAt) - xc(newest + 1))}
+                  height={PLOT_H - PLOT_TOP + 6}
+                  className={"fill-nb-gray-940/50"}
+                  data-testid={"topo-strip-incomplete"}
+                >
+                  <title>Still being reported – clients send each minute after their report window closes</title>
+                </rect>
                 {/* ruler */}
                 <line
                   x1={xc(Math.max(drawFrom, lowest))}
@@ -608,7 +647,7 @@ export function TopologyTimeStrip({
                       {tickLabel(m, tstep, tz)}
                     </text>
                   ))}
-                {/* now */}
+                {/* live edge = newest complete minute; "now" = the clock */}
                 <line
                   x1={xc(newest + 1) + 0.5}
                   x2={xc(newest + 1) + 0.5}
@@ -617,7 +656,18 @@ export function TopologyTimeStrip({
                   className={"stroke-nb-gray-700"}
                 />
                 <circle cx={xc(newest + 1) + 0.5} cy={PLOT_TOP - 4} r={2.5} className={"fill-green-500"} />
-                <text x={xc(newest + 1) + 7} y={PLOT_TOP} className={"fill-nb-gray-400 text-[10px]"}>
+                <text x={xc(newest + 1) - 6} y={PLOT_TOP} textAnchor={"end"} className={"fill-nb-gray-400 text-[10px]"}>
+                  live
+                </text>
+                <line
+                  x1={xc(nowAt) + 0.5}
+                  x2={xc(nowAt) + 0.5}
+                  y1={PLOT_TOP - 4}
+                  y2={PLOT_H}
+                  className={"stroke-nb-gray-800"}
+                  strokeDasharray={"2 2"}
+                />
+                <text x={xc(nowAt) + 6} y={PLOT_TOP} className={"fill-nb-gray-500 text-[10px]"}>
                   now
                 </text>
                 {hm !== null && (
@@ -691,6 +741,7 @@ export function TopologyTimeStrip({
         >
           <div className={"mb-1 font-mono text-[11px] text-nb-gray-100"}>
             {stamp(hm, notToday(hm))}–{stamp(hm + step, notToday(hm + step) && !notToday(hm))}
+            {hm + step > newest + 1 && <span className={"ml-1.5 text-nb-gray-500"}>still being reported</span>}
           </div>
           {series.keys.map((k, ki) =>
             series.values[ki][hb] ? (

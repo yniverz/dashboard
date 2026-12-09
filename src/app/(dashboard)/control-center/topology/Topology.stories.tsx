@@ -2,6 +2,7 @@ import type { Meta } from "@storybook/nextjs-vite";
 import { fireEvent, screen } from "storybook/test";
 import TopologyRoute from "@/app/(dashboard)/control-center/topology/page";
 import { historyApi } from "@/modules/topology/fixtures/history";
+import { shiftClock } from "@/modules/topology/fixtures/history";
 import { syntheticApi } from "@/modules/topology/fixtures/synthetic";
 import { click, inLayout, nav, resetStorage, type Story, until } from "@/storybook/core";
 import { settle } from "@/storybook/wait";
@@ -34,7 +35,14 @@ const apiFixtures = {
 const meta: Meta = {
   title: "Pages/Core/ControlCenterTopology",
   parameters: { ...nav("/control-center/topology"), api: apiFixtures },
-  beforeEach: resetStorage,
+  beforeEach: () => {
+    const undoStorage = resetStorage();
+    const undoClock = shiftClock(Date.parse("2026-12-07T12:00:30Z"));
+    return () => {
+      undoClock();
+      undoStorage?.();
+    };
+  },
   render: inLayout(TopologyRoute),
 };
 export default meta;
