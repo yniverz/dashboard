@@ -7,8 +7,14 @@
 //    middle of the gap, so lines can pass between any two cards.
 // 2. A* over (grid point, direction) with a cost per bend; each card has four
 //    ports (middle of each side, MARGIN outside).
+//    Costs per px follow the hierarchy (sites → LAN → cards, like hierarchical edge
+//    bundling, Holten 2006): crossing a site that is neither end costs FOREIGN_COST,
+//    so site-to-site traffic travels in the corridors between the boxes; site titles
+//    and LAN labels cost SOFT_COST; squeezing between two cards TIGHT_COST; running
+//    right along one card HUG_COST (a wider channel nearby wins).
 // 3. Nudging: segments of different routes that lie on the same line and
-//    overlap are spread across the free space of their channel.
+//    overlap are spread across the free space of their channel, in a fixed order
+//    (by the routes' keys), so a line keeps its lane when others come and go.
 // 4. Rounded corners.
 import { Rect } from "./layout";
 
@@ -22,6 +28,15 @@ const WIDE_GAP = 26;
 /** Lines between two cards (a gap narrower than TIGHT on both sides) cost this much more per px. */
 const TIGHT = 9;
 const TIGHT_COST = 1.8;
+/** Running right along a single card (when no other card is near). */
+const HUG = 9;
+const HUG_COST = 1.25;
+/** Through a site title/subtitle or a LAN label. */
+const SOFT_COST = 4;
+/** Through a site box that contains neither end of the route. */
+const FOREIGN_COST = 3;
+/** Corridor lines this far outside every site box. */
+const BOX_LANE = 14;
 const LANE_MAX = 6;
 const RADIUS = 7;
 
@@ -37,9 +52,12 @@ type Grid = {
   /** Segment from point k in direction d is free (only d = 0 east and 1 south stored). */
   freeE: Uint8Array;
   freeS: Uint8Array;
-  /** The segment runs in a narrow gap between cards (only E and S stored). */
-  tightE: Uint8Array;
-  tightS: Uint8Array;
+  /** Cost factor of the segment (tight gap, hugging, labels; only E and S stored). */
+  mulE: Float32Array;
+  mulS: Float32Array;
+  /** Site box the segment lies in (index into the zones' boxes, -1 = between boxes). */
+  boxE: Int16Array;
+  boxS: Int16Array;
   xi: Map<number, number>;
   yi: Map<number, number>;
 };
@@ -69,16 +87,27 @@ function inside(rects: Rect[], x: number, y: number): boolean {
   return false;
 }
 
-/** A point squeezed between at least two cards. */
-function tight(rects: Rect[], x: number, y: number): boolean {
+/** Cards within `d` of a point (0, 1 or 2 = "two or more"). */
+function near(rects: Rect[], x: number, y: number, d: number): number {
   let n = 0;
   for (const r of rects)
-    if (x > r.x - TIGHT && x < r.x + r.w + TIGHT && y > r.y - TIGHT && y < r.y + r.h + TIGHT && ++n >= 2)
-      return true;
-  return false;
+    if (x > r.x - d && x < r.x + r.w + d && y > r.y - d && y < r.y + r.h + d && ++n >= 2) return 2;
+  return n;
 }
 
-function buildGrid(rects: Rect[]): Grid {
+const within = (r: Rect, x: number, y: number) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h;
+
+/** Site boxes (route ends inside one may cross it freely) and label areas (costly to cross). */
+export type Zones = { boxes: Rect[]; soft: Rect[] };
+
+function segCost(rects: Rect[], zones: Zones, x: number, y: number): [mul: number, box: number] {
+  const n = near(rects, x, y, TIGHT);
+  let mul = n >= 2 ? TIGHT_COST : n === 1 || near(rects, x, y, HUG) === 1 ? HUG_COST : 1;
+  if (zones.soft.some((r) => within(r, x, y))) mul *= SOFT_COST;
+  return [mul, zones.boxes.findIndex((b) => within(b, x, y))];
+}
+
+function buildGrid(rects: Rect[], zones: Zones): Grid {
   const xsRaw: number[] = [];
   const ysRaw: number[] = [];
   let x0 = Infinity,
@@ -93,6 +122,14 @@ function buildGrid(rects: Rect[]): Grid {
     x1 = Math.max(x1, r.x + r.w);
     y1 = Math.max(y1, r.y + r.h);
   }
+  for (const b of zones.boxes) {
+    xsRaw.push(b.x - BOX_LANE, b.x + b.w + BOX_LANE);
+    ysRaw.push(b.y - BOX_LANE, b.y + b.h + BOX_LANE);
+    x0 = Math.min(x0, b.x);
+    y0 = Math.min(y0, b.y);
+    x1 = Math.max(x1, b.x + b.w);
+    y1 = Math.max(y1, b.y + b.h);
+  }
   xsRaw.push(x0 - 40, x1 + 40);
   ysRaw.push(y0 - 40, y1 + 40);
   const xs = uniq(xsRaw);
@@ -103,19 +140,21 @@ function buildGrid(rects: Rect[]): Grid {
     for (let i = 0; i < W; i++) blocked[j * W + i] = inside(rects, xs[i], ys[j]) ? 1 : 0;
   const freeE = new Uint8Array(W * ys.length);
   const freeS = new Uint8Array(W * ys.length);
-  const tightE = new Uint8Array(W * ys.length);
-  const tightS = new Uint8Array(W * ys.length);
+  const mulE = new Float32Array(W * ys.length);
+  const mulS = new Float32Array(W * ys.length);
+  const boxE = new Int16Array(W * ys.length).fill(-1);
+  const boxS = new Int16Array(W * ys.length).fill(-1);
   for (let j = 0; j < ys.length; j++)
     for (let i = 0; i < W; i++) {
       const k = j * W + i;
       if (blocked[k]) continue;
       if (i + 1 < W && !blocked[k + 1] && !inside(rects, (xs[i] + xs[i + 1]) / 2, ys[j])) {
         freeE[k] = 1;
-        tightE[k] = tight(rects, (xs[i] + xs[i + 1]) / 2, ys[j]) ? 1 : 0;
+        [mulE[k], boxE[k]] = segCost(rects, zones, (xs[i] + xs[i + 1]) / 2, ys[j]);
       }
       if (j + 1 < ys.length && !blocked[k + W] && !inside(rects, xs[i], (ys[j] + ys[j + 1]) / 2)) {
         freeS[k] = 1;
-        tightS[k] = tight(rects, xs[i], (ys[j] + ys[j + 1]) / 2) ? 1 : 0;
+        [mulS[k], boxS[k]] = segCost(rects, zones, xs[i], (ys[j] + ys[j + 1]) / 2);
       }
     }
   return {
@@ -124,8 +163,10 @@ function buildGrid(rects: Rect[]): Grid {
     blocked,
     freeE,
     freeS,
-    tightE,
-    tightS,
+    mulE,
+    mulS,
+    boxE,
+    boxS,
     xi: new Map(xs.map((v, i) => [v, i])),
     yi: new Map(ys.map((v, i) => [v, i])),
   };
@@ -202,7 +243,9 @@ class Heap {
   }
 }
 
-function search(g: Grid, A: Rect, B: Rect): Pt[] | null {
+/** Route from card A to card B; ends inside boxes `ba` / `bb` (zone indices, -1 = none). */
+function search(g: Grid, A: Rect, B: Rect, ba = -1, bb = -1): Pt[] | null {
+  const f = (m: number, box: number) => (box >= 0 && box !== ba && box !== bb ? m * FOREIGN_COST : m);
   const W = g.xs.length;
   const N = W * g.ys.length;
   const src = ports(g, A);
@@ -251,19 +294,19 @@ function search(g: Grid, A: Rect, B: Rect): Pt[] | null {
       if (nd === 0) {
         if (!g.freeE[k]) continue;
         nk = k + 1;
-        len = (g.xs[i + 1] - g.xs[i]) * (g.tightE[k] ? TIGHT_COST : 1);
+        len = (g.xs[i + 1] - g.xs[i]) * f(g.mulE[k], g.boxE[k]);
       } else if (nd === 2) {
         if (i === 0 || !g.freeE[k - 1]) continue;
         nk = k - 1;
-        len = (g.xs[i] - g.xs[i - 1]) * (g.tightE[k - 1] ? TIGHT_COST : 1);
+        len = (g.xs[i] - g.xs[i - 1]) * f(g.mulE[k - 1], g.boxE[k - 1]);
       } else if (nd === 1) {
         if (!g.freeS[k]) continue;
         nk = k + W;
-        len = (g.ys[j + 1] - g.ys[j]) * (g.tightS[k] ? TIGHT_COST : 1);
+        len = (g.ys[j + 1] - g.ys[j]) * f(g.mulS[k], g.boxS[k]);
       } else {
         if (j === 0 || !g.freeS[k - W]) continue;
         nk = k - W;
-        len = (g.ys[j] - g.ys[j - 1]) * (g.tightS[k - W] ? TIGHT_COST : 1);
+        len = (g.ys[j] - g.ys[j - 1]) * f(g.mulS[k - W], g.boxS[k - W]);
       }
       const ns = nk * 4 + nd;
       const nc = c + len + (nd === d ? 0 : BEND);
@@ -315,7 +358,12 @@ export function simplify(pts: Pt[]): Pt[] {
  * A router for one layout: keeps the grid and caches routes per node pair,
  * so moving the time window only routes the pairs that are new.
  */
-export function makeRouter(rects: Record<string, Rect>) {
+export function makeRouter(
+  rects: Record<string, Rect>,
+  zones: Zones = { boxes: [], soft: [] },
+  /** Site box (index into zones.boxes) of a card. */
+  boxOf: (id: string) => number = () => -1,
+) {
   const list = Object.values(rects);
   let grid: Grid | null = null;
   const cache = new Map<string, Pt[] | null>();
@@ -326,8 +374,9 @@ export function makeRouter(rects: Record<string, Rect>) {
     const flip = a > b;
     const key = flip ? `${b}|${a}` : `${a}|${b}`;
     if (!cache.has(key)) {
-      grid ??= list.length ? buildGrid(list) : null;
-      cache.set(key, grid ? (flip ? search(grid, B, A) : search(grid, A, B)) : null);
+      grid ??= list.length ? buildGrid(list, zones) : null;
+      const [p, q] = flip ? [b, a] : [a, b];
+      cache.set(key, grid ? search(grid, rects[p], rects[q], boxOf(p), boxOf(q)) : null);
     }
     const r = cache.get(key);
     if (!r) return null;
@@ -360,7 +409,9 @@ function channel(rects: Rect[], horiz: boolean, at: number, lo: number, hi: numb
  * Spreads overlapping collinear segments of different routes apart (in place).
  * Routes keep their shape: moving a segment moves the ends of its neighbours.
  */
-export function nudge(routes: Pt[][], rects: Rect[]): void {
+export function nudge(routes: Pt[][], rects: Rect[], keys?: string[]): void {
+  // ties keep a fixed order by key (not by position in the list), so lanes don't swap
+  const tie = (a: number, b: number) => (keys ? (keys[a] < keys[b] ? -1 : keys[a] > keys[b] ? 1 : 0) : a - b);
   for (const horiz of [true, false]) {
     const segs: Seg[] = [];
     routes.forEach((pts, r) => {
@@ -402,7 +453,7 @@ export function nudge(routes: Pt[][], rects: Rect[]): void {
           const n = cl.length;
           const step = Math.min(LANE_MAX, (2 * Math.min(a, b) - 4) / n);
           if (step > 0.5) {
-            cl.sort((x, y) => x.score - y.score || x.r - y.r);
+            cl.sort((x, y) => x.score - y.score || tie(x.r, y.r));
             cl.forEach((sg, i) => moves.push({ sg, off: (i - (n - 1) / 2) * step }));
           }
         }
