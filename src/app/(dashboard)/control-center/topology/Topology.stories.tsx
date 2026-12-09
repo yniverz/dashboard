@@ -1,6 +1,7 @@
 import type { Meta } from "@storybook/nextjs-vite";
 import { fireEvent, screen } from "storybook/test";
 import TopologyRoute from "@/app/(dashboard)/control-center/topology/page";
+import { historyApi } from "@/modules/topology/fixtures/history";
 import { syntheticApi } from "@/modules/topology/fixtures/synthetic";
 import { click, inLayout, nav, resetStorage, type Story, until } from "@/storybook/core";
 import { settle } from "@/storybook/wait";
@@ -8,6 +9,7 @@ import { settle } from "@/storybook/wait";
 // [custom] Topology page with a synthetic account (made-up names, documentation
 // address ranges) and one hour of synthetic traffic events.
 const api = syntheticApi(Date.parse("2026-12-07T12:00:30Z"));
+const history = historyApi(api.events, Date.parse("2026-12-07T12:00:30Z"));
 
 const apiFixtures = {
   "GET /peers": api.peers,
@@ -25,6 +27,8 @@ const apiFixtures = {
     total_records: api.events.length,
     total_pages: 1,
   },
+  "GET /events/network-traffic/timeline": history.timeline,
+  "GET /events/network-traffic/aggregate": history.aggregate,
 };
 
 const meta: Meta = {

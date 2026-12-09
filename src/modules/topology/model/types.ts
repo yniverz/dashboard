@@ -133,3 +133,15 @@ export type TopoFlow = {
   dstType?: string;
   policyId?: string;
 };
+
+/** [custom] One time bucket's traffic to one destination (`/events/network-traffic/timeline`). */
+export type TimelineRow = {
+  /** Bucket start, unix ms. */
+  t: number;
+  dst_ip: string;
+  dst_id?: string;
+  dst_type?: string;
+  bytes: number;
+  conns: number;
+  drops: number;
+};

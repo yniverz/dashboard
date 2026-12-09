@@ -4,6 +4,7 @@
 import { cn } from "@utils/helpers";
 import { EdgeProps, useInternalNode } from "@xyflow/react";
 import * as React from "react";
+import { Drawn } from "@/modules/topology/model/route";
 import { edgeDuration, edgeWidth, TrafficEdge } from "@/modules/topology/model/traffic";
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -58,12 +59,19 @@ function useBoxes(source: string, target: string): [Box, Box] | null {
   return [box(a), box(b)];
 }
 
-export type TrafficEdgeData = { edge: TrafficEdge; dim: boolean; paused: boolean };
+/** The routed path when there is one, else the plain curve between the two cards. */
+function useGeometry(source: string, target: string, path?: Drawn | null): Curve | null {
+  const boxes = useBoxes(source, target);
+  if (path) return [path.d, path.mid[0], path.mid[1], path.mid[0], path.mid[1], path.deg];
+  return boxes ? curve(boxes[0], boxes[1]) : null;
+}
+
+export type TrafficEdgeData = { edge: TrafficEdge; dim: boolean; paused: boolean; path?: Drawn | null };
 
 export const TrafficEdgeView = ({ source, target, data }: EdgeProps & { data: TrafficEdgeData }) => {
-  const boxes = useBoxes(source, target);
-  if (!boxes) return null;
-  const [d, , , ax, ay, deg] = curve(boxes[0], boxes[1]);
+  const geo = useGeometry(source, target, data.path);
+  if (!geo) return null;
+  const [d, , , ax, ay, deg] = geo;
   const e = data.edge;
   const tone = cn(e.quiet && "quiet", e.drops > 0 && e.conns === 0 && "blocked", data.dim && "dim");
   return (
@@ -86,12 +94,18 @@ export const TrafficEdgeView = ({ source, target, data }: EdgeProps & { data: Tr
   );
 };
 
-export type LegEdgeData = { label: string; live: boolean; kind?: "entry" | "policy"; unseen?: boolean };
+export type LegEdgeData = {
+  label: string;
+  live: boolean;
+  kind?: "entry" | "policy";
+  unseen?: boolean;
+  path?: Drawn | null;
+};
 
 export const LegEdgeView = ({ source, target, data }: EdgeProps & { data: LegEdgeData }) => {
-  const boxes = useBoxes(source, target);
-  if (!boxes) return null;
-  const [d, mx, my, ax, ay, deg] = curve(boxes[0], boxes[1]);
+  const geo = useGeometry(source, target, data.path);
+  if (!geo) return null;
+  const [d, mx, my, ax, ay, deg] = geo;
   const label = data.label.length > 34 ? `${data.label.slice(0, 33)}…` : data.label;
   const tone = cn(data.kind, !data.live && "idle", data.unseen && "unseen");
   return (

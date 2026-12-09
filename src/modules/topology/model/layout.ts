@@ -11,6 +11,17 @@ const GAP = 12;
 const PAD = 18;
 const HEAD = 56;
 const BOX_GAP = 40;
+const MAX_COLS = 5;
+/** A site box may be this much taller than wide before it gets another column. */
+const TALL = 1.15;
+/** Service chips inside a card (shown with the resources). */
+export const CHIP_H = 18;
+export const CHIP_GAP = 3;
+export const MAX_CHIPS = 8;
+/** Chip rows for a number of services: at most MAX_CHIPS, then one "+N more" row. */
+export const chipRows = (count: number) => (count > MAX_CHIPS ? MAX_CHIPS + 1 : count);
+/** Extra card height for that many chip rows. */
+export const chipsHeight = (rows: number) => (rows ? rows * (CHIP_H + CHIP_GAP) + 5 : 0);
 
 export type Rect = { x: number; y: number; w: number; h: number };
 
@@ -31,8 +42,14 @@ const isPeerLike = (n: TopoNode) => n.kind === "peer" || n.kind === "proxy";
 
 export function computeLayout(
   model: TopoModel,
-  opts: { showResources: boolean; aspect: number },
+  opts: {
+    showResources: boolean;
+    aspect: number;
+    /** Extra height of a card (service chips). */
+    extra?: (n: TopoNode) => number;
+  },
 ): Layout {
+  const extra = opts.extra ?? (() => 0);
   const all = Object.values(model.nodes);
   const outside = all.filter((n) => (!n.siteId && n.kind !== "lan") || n.kind === "internet");
   const groups = [
@@ -66,36 +83,48 @@ export function computeLayout(
             a.name.localeCompare(b.name),
         );
       if (!opts.showResources) res = res.filter(isPeerLike);
-      const cols = out ? 1 : peers.length + res.length > 9 ? 3 : 2;
-      const w = PAD * 2 + cols * NODE_W + (cols - 1) * GAP;
-      const rel: [TopoNode, number, number, number, number][] = [];
-      let y = HEAD;
-      peers.forEach((n, i) =>
-        rel.push([n, PAD + (i % cols) * (NODE_W + GAP), y + Math.floor(i / cols) * (NODE_H + GAP), NODE_W, NODE_H]),
-      );
-      y += Math.ceil(peers.length / cols) * (NODE_H + GAP);
-      let lan: (Rect & { label: string }) | undefined;
-      if (res.length) {
-        y += 10;
-        const ly = y;
-        y += out ? 0 : 30; // room for the LAN label
-        const rc = Math.max(1, Math.floor((w - PAD * 2 + GAP) / (RES_W + GAP)));
-        const rw = Math.floor((w - PAD * 2 - (rc - 1) * GAP) / rc);
-        res.forEach((n, i) =>
-          rel.push([n, PAD + (i % rc) * (rw + GAP), y + Math.floor(i / rc) * (RES_H + GAP), rw, RES_H]),
-        );
-        y += Math.ceil(res.length / rc) * (RES_H + GAP);
-        if (!out) {
-          const site = model.sites.find((s) => s.id === g.siteId);
-          lan = {
-            x: PAD - 8,
-            y: ly,
-            w: w - PAD * 2 + 16,
-            h: y - ly + 4,
-            label: `LAN · ${site?.subnets.map((c) => c.s).join(", ") ?? ""}`,
-          };
+      /** The box with `cols` columns. Cards go into the shortest column (masonry). */
+      const build = (cols: number) => {
+        const w = PAD * 2 + cols * NODE_W + (cols - 1) * GAP;
+        const rel: [TopoNode, number, number, number, number][] = [];
+        const masonry = (list: TopoNode[], y0: number, per: number, cw: number, base: number) => {
+          const colY = new Array(per).fill(y0);
+          for (const n of list) {
+            let c = 0;
+            for (let i = 1; i < per; i++) if (colY[i] < colY[c] - 0.5) c = i;
+            const h = base + extra(n);
+            rel.push([n, PAD + c * (cw + GAP), colY[c], cw, h]);
+            colY[c] += h + GAP;
+          }
+          return list.length ? Math.max(...colY) : y0;
+        };
+        let y = masonry(peers, HEAD, cols, NODE_W, NODE_H);
+        let lan: (Rect & { label: string }) | undefined;
+        if (res.length) {
+          y += 10;
+          const ly = y;
+          y += out ? 0 : 30; // room for the LAN label
+          const rc = Math.max(1, Math.floor((w - PAD * 2 + GAP) / (RES_W + GAP)));
+          const rw = Math.floor((w - PAD * 2 - (rc - 1) * GAP) / rc);
+          y = masonry(res, y, rc, rw, RES_H);
+          if (!out) {
+            const site = model.sites.find((s) => s.id === g.siteId);
+            lan = {
+              x: PAD - 8,
+              y: ly,
+              w: w - PAD * 2 + 16,
+              h: y - ly + 4,
+              label: `LAN · ${site?.subnets.map((c) => c.s).join(", ") ?? ""}`,
+            };
+          }
         }
-      }
+        return { w, y, rel, lan };
+      };
+      // more columns while the box is much taller than wide (tall cards with service chips)
+      let cols = out ? 1 : peers.length + res.length > 9 ? 3 : 2;
+      let box = build(cols);
+      while (!out && cols < MAX_COLS && box.y > box.w * TALL) box = build(++cols);
+      const { w, y, rel, lan } = box;
       return { g, w, h: y + PAD, rel, lan };
     });
 
