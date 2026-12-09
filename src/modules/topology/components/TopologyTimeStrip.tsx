@@ -371,7 +371,7 @@ export function TopologyTimeStrip({
           {!series.keys.length && <span className={"text-nb-gray-400"}>No traffic in view</span>}
         </div>
         <div className={"flex shrink-0 items-center gap-1.5"} title={"Length of the window the map shows – or drag the band's edges"}>
-          <span className={"hidden text-nb-gray-400 sm:inline"}>Window</span>
+          <span className={"hidden text-nb-gray-400 xl:inline"}>Window</span>
           <div className={"w-[124px]"}>
             <SelectDropdown
               value={String(W)}

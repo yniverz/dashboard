@@ -176,11 +176,21 @@ export function TopologyView({
   const w = React.useMemo(() => ({ end, span }), [end, span]);
   // the part of the window before the raw hour is summed by the server
   const start = end - span + 1;
-  const agg = useAggregateFlows(start < rawFrom ? [start, Math.min(end + 1, rawFrom)] : null);
-  const winSegs = React.useMemo(() => {
-    if (!agg.flows.length) return segs;
-    return [...buildSegments(model, agg.flows), ...segs];
-  }, [agg.flows, model, segs]);
+  // long windows are asked for in coarser steps (fewer requests while scrubbing, better cache hits)
+  const q = Math.max(1, Math.floor(span / 60));
+  const aggTo = Math.min(end + 1, rawFrom);
+  const agg = useAggregateFlows(
+    start < rawFrom ? [Math.floor(start / q) * q, Math.min(Math.ceil(aggTo / q) * q, rawFrom)] : null,
+  );
+  // the summed part counts as "the start of the window", also while a newer range is loading
+  const aggSegs = React.useMemo(
+    () => buildSegments(model, agg.flows.map((f) => ({ ...f, t: start * 60000 }))),
+    [agg.flows, model, start],
+  );
+  const winSegs = React.useMemo(
+    () => (aggSegs.length ? [...aggSegs, ...segs] : segs),
+    [aggSegs, segs],
+  );
   const winSvcMap = React.useMemo(
     () =>
       winSegs === segs
