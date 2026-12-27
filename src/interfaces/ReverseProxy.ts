@@ -81,6 +81,8 @@ export interface ServiceTargetOptions {
    * sidecars).
    */
   direct_upstream?: boolean;
+  /** [custom] Path on the backend that requests are placed under. */
+  backend_path?: string;
 }
 
 export interface ReverseProxyTarget {

@@ -144,3 +144,31 @@ describe("ReverseProxyTargetModal access action", () => {
     );
   });
 });
+
+// [custom] backend path
+describe("ReverseProxyTargetModal backend path", () => {
+  const type = (value: string) =>
+    fireEvent.change(screen.getByTestId("target-backend-path-input"), {
+      target: { value },
+    });
+
+  it("saves the path without a trailing slash", () => {
+    const onSave = renderTargetModal();
+    type("study/");
+    fireEvent.click(screen.getByTestId("submit-target"));
+    expect(onSave.mock.calls[0][0].options.backend_path).toBe("/study");
+  });
+
+  it("sends nothing when empty", () => {
+    const onSave = renderTargetModal();
+    fireEvent.click(screen.getByTestId("submit-target"));
+    expect(onSave.mock.calls[0][0].options?.backend_path).toBeUndefined();
+  });
+
+  it("blocks saving a path that leaves the folder", () => {
+    const onSave = renderTargetModal();
+    type("/study/../other");
+    fireEvent.click(screen.getByTestId("submit-target"));
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});
