@@ -679,9 +679,10 @@ function formatTargetDestination(
     (target.protocol === "http" && target.port === 80) ||
     (target.protocol === "https" && target.port === 443) ||
     target.port === 0;
+  const path = target.options?.backend_path ?? ""; // [custom] backend path
   return isDefault
-    ? `${target.protocol}://${host}`
-    : `${target.protocol}://${host}:${target.port}`;
+    ? `${target.protocol}://${host}${path}`
+    : `${target.protocol}://${host}:${target.port}${path}`;
 }
 
 export function defaultPortForProtocol(

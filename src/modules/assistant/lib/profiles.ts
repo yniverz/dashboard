@@ -427,6 +427,7 @@ const SERVICE_TARGET: Profile = {
         proxy_protocol: true,
         session_idle_timeout: true,
         direct_upstream: true,
+        backend_path: true, // [custom]
       },
     },
   },

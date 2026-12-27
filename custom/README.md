@@ -24,6 +24,8 @@ Changes relative to the upstream release tag (first modified 2026-12-07):
 | `src/app/(dashboard)/control-center/topology/` | Route of the Topology page, its layout (title) and Storybook stories (new) |
 | `src/app/(dashboard)/settings/TrafficEventsSettings.stories.tsx` | Story of the collection settings (new) |
 | `src/modules/topology/` | The Topology page (new, see below) |
+| `src/modules/reverse-proxy/targets/custom/` | Backend path of a reverse proxy target: rules (same as the server's), example text, tests (new) |
+| `src/modules/reverse-proxy/targets/ReverseProxyTargetModal.tsx`, `useReverseProxyTargetOptions.ts`, `src/contexts/ReverseProxiesProvider.tsx`, `src/interfaces/ReverseProxy.ts`, `src/modules/assistant/lib/profiles.ts` | Field "Backend Path", its check, shown in the destination column (spots marked `[custom]`); needs the server fork's `backend_path` |
 | `custom/`, `.github/workflows/custom-dashboard-image.yml` | This document and the image build (new) |
 
 `git diff v<upstream version> custom` shows everything; `grep -rn "\[custom\]" src` lists the

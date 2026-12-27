@@ -50,6 +50,7 @@ import ReverseProxyAddressInput, {
   CidrHelpText,
   useReverseProxyAddress,
 } from "@/modules/reverse-proxy/targets/ReverseProxyAddressInput";
+import { backendPathExample } from "@/modules/reverse-proxy/targets/custom/backendPath";
 import ReverseProxyTargetAccessControl from "@/modules/reverse-proxy/targets/ReverseProxyTargetAccessControl";
 import ReverseProxyTargetCustomHeaders from "@/modules/reverse-proxy/targets/ReverseProxyTargetCustomHeaders";
 import ReverseProxyTargetSelector, {
@@ -475,6 +476,43 @@ export default function ReverseProxyTargetModal({
                   </div>
                 </div>
               </div>
+              {/* [custom] backend path */}
+              {isHTTPService && (
+                <div className={"mt-4"}>
+                  <Label>Backend Path (Optional)</Label>
+                  <HelpText>
+                    Folder on the target that requests are placed under.{" "}
+                    <span className={"font-mono"}>
+                      {`${domain || "domain.example.com"}${
+                        targetPath === "/" ? "" : targetPath
+                      }/page`}
+                    </span>{" "}
+                    is forwarded as{" "}
+                    <span className={"font-mono"}>
+                      {backendPathExample(options.backend_path, {
+                        location: targetPath,
+                        preserve: options.path_rewrite === "preserve",
+                      })}
+                    </span>
+                    .
+                  </HelpText>
+                  <Input
+                    placeholder="/"
+                    data-testid="target-backend-path-input"
+                    value={options.backend_path ?? ""}
+                    maxWidthClass="w-full"
+                    disabled={!hasTarget}
+                    error={errors.backendPath}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setOption(
+                        "backend_path",
+                        v ? (v.startsWith("/") ? v : `/${v}`) : undefined,
+                      );
+                    }}
+                  />
+                </div>
+              )}
               {targetProtocol === ReverseProxyTargetProtocol.HTTPS &&
                 hasTarget && (
                   <FancyToggleSwitch

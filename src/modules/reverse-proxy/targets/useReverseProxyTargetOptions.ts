@@ -1,6 +1,10 @@
 import { useCallback, useState } from "react";
 import { ServiceTargetOptions } from "@/interfaces/ReverseProxy";
 import {
+  normalizeBackendPath,
+  validateBackendPath,
+} from "@/modules/reverse-proxy/targets/custom/backendPath";
+import {
   headerEntriesToRecord,
   useCustomHeaders,
 } from "@/modules/reverse-proxy/targets/ReverseProxyTargetCustomHeaders";
@@ -57,14 +61,19 @@ export function useReverseProxyTargetOptions(
   const sessionIdleTimeoutError = validateSessionIdleTimeout(
     targetOptions.session_idle_timeout ?? "",
   );
+  const backendPathError = validateBackendPath(targetOptions.backend_path); // [custom]
   const hasOptionsErrors =
-    !!timeoutError || !!sessionIdleTimeoutError || hasHeaderErrors;
+    !!timeoutError ||
+    !!sessionIdleTimeoutError ||
+    !!backendPathError ||
+    hasHeaderErrors;
 
   const getTargetOptions = useCallback((): ServiceTargetOptions | undefined => {
     const customHeaders = headerEntriesToRecord(headerEntries);
     const merged: ServiceTargetOptions = {
       ...targetOptions,
       custom_headers: customHeaders,
+      backend_path: normalizeBackendPath(targetOptions.backend_path), // [custom]
     };
     const hasOptions = Object.values(merged).some((v) => v !== undefined);
     return hasOptions ? merged : undefined;
@@ -86,6 +95,7 @@ export function useReverseProxyTargetOptions(
       errors: {
         timeout: timeoutError,
         sessionIdleTimeout: sessionIdleTimeoutError,
+        backendPath: backendPathError,
         options: hasOptionsErrors,
       },
     },
