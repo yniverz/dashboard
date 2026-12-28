@@ -133,6 +133,7 @@ export function toServices(services: ReverseProxy[]): TopoService[] {
       status: s.meta?.status ?? "",
       sso: !!s.auth?.bearer_auth?.enabled,
       ssoGroups: s.auth?.bearer_auth?.distribution_groups ?? [],
+      accessGroups: s.access_groups ?? [],
       password: !!s.auth?.password_auth?.enabled,
       pin: !!s.auth?.pin_auth?.enabled,
       allowedCidrs: s.access_restrictions?.allowed_cidrs ?? [],

@@ -7,6 +7,8 @@ import { TopoModel, TopoNode } from "@/modules/topology/model/placement";
 import {
   accessLabel,
   groupNodes,
+  GroupServices,
+  groupServices,
   Pick,
   policiesUsingGroup,
   rulePorts,
@@ -95,6 +97,7 @@ const Access = ({ s }: { s: ServiceView }) => (
   <span
     className={cn(
       "ml-1.5 rounded border px-1 text-[9.5px] font-bold",
+      s.access === "netbird" && "border-netbird-400/40 text-netbird-300",
       s.access === "sso" && "border-sky-400/40 text-sky-400",
       s.access === "mixed" && "border-yellow-400/40 text-yellow-400",
       s.access === "l4" && "border-purple-400/40 text-purple-300",
@@ -105,6 +108,71 @@ const Access = ({ s }: { s: ServiceView }) => (
     {accessLabel(s)}
   </span>
 );
+
+/** The web services a group's members can open: by the group itself first, the rest folded. */
+const GroupServiceList = ({
+  access,
+  meta,
+  live,
+  onPick,
+}: {
+  access: GroupServices<ServiceView>;
+  meta: (s: ServiceView) => string;
+  live: Record<string, number>;
+  onPick: (p: Pick) => void;
+}) => {
+  const row = (s: ServiceView) => (
+    <Row
+      key={s.id}
+      title={
+        <>
+          {s.domain}
+          <Access s={s} />
+        </>
+      }
+      meta={`${meta(s)}${s.access === "mixed" ? " · some paths open to everyone" : ""}${
+        s.enabled ? "" : " · disabled"
+      }`}
+      right={live[s.domain] ? formatBytes(live[s.domain]) : ""}
+      onClick={() => onPick({ t: "svc", id: s.id })}
+    />
+  );
+  const folded: [string, ServiceView[]][] = [
+    ["every signed-in user", access.anyUser],
+    ["everyone, no NetBird sign-in", access.open],
+  ];
+  return (
+    <div data-testid={"topo-group-services"}>
+      <H3>Services it can open ({access.own.length})</H3>
+      {access.own.length ? (
+        <>
+          {access.own.map(row)}
+          <p className={"mt-1 text-[11px] text-nb-gray-400"}>
+            NETBIRD checks the device&apos;s groups, SSO the signed-in user&apos;s groups.
+          </p>
+        </>
+      ) : (
+        <p className={"text-xs text-nb-gray-400"}>No service is limited to this group.</p>
+      )}
+      {access.viaAll.length > 0 && (
+        <>
+          <H3>Through the group All ({access.viaAll.length})</H3>
+          {access.viaAll.map(row)}
+        </>
+      )}
+      {folded.map(([label, list]) =>
+        !list.length ? null : (
+          <details key={label} className={"mt-2"}>
+            <summary className={"cursor-pointer text-xs text-nb-gray-400 hover:text-nb-gray-100"}>
+              {list.length} more for {label}
+            </summary>
+            {list.map(row)}
+          </details>
+        ),
+      )}
+    </div>
+  );
+};
 
 export function TopologyPanel({
   ctx,
@@ -194,7 +262,9 @@ function renderContent(
               "Access",
               <>
                 <Access s={s} />{" "}
-                {s.sso
+                {s.access === "netbird"
+                  ? `NetBird only – ${s.accessGroups.map(gname).join(", ") || "no group, so nobody"}`
+                  : s.sso
                   ? `NetBird SSO${
                       s.ssoGroups.length
                         ? ` – ${s.ssoGroups.map(gname).join(", ")}`
@@ -246,7 +316,7 @@ function renderContent(
         <p className={"text-xs text-nb-gray-400"}>
           {s.l4
             ? `Clients in the allowed range → proxy :${s.listen_port} → `
-            : "Entry (violet): public clients, plus every peer that sent requests to the proxy's host on :443 in this window – traffic events carry no hostnames, so that part is per proxy, not per service. Clients → proxy → "}
+            : `Entry (violet): ${s.private ? "" : "public clients, plus "}every peer that sent requests to the proxy's host on :443 in this window – traffic events carry no hostnames, so that part is per proxy, not per service. Clients → proxy → `}
           routing peer of the target&apos;s network (the one the traffic shows,
           or all of them) → target. Orange moving = traffic in this window.
         </p>
@@ -358,6 +428,17 @@ function renderContent(
         <div className={"text-xs text-nb-gray-400"}>
           Group · {g.peers.length} peers · {g.resources.length} resources
         </div>
+        <GroupServiceList
+          key={g.id}
+          access={groupServices(ctx.services, input.groups, g.id)}
+          meta={(s) =>
+            `→ ${Array.from(
+              new Set(s.tg.map((t) => `${t.node ? name(t.node) : t.host} :${t.port}`)),
+            ).join(", ")}`
+          }
+          live={ctx.live}
+          onPick={onPick}
+        />
         <H3>Members on the map</H3>
         {mem.length ? (
           mem.map((id) => (

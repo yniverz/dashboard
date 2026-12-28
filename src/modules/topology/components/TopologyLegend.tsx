@@ -97,8 +97,13 @@ export function TopologyLegend({ pick, quiet, trunks, bottom = 16 }: Props) {
       "allowed path – moving when matching traffic was seen",
     ]);
   }
-  if (pick === "grp")
+  if (pick === "grp") {
     items.push([<Ring key={"m"} color={"#3fb37f"} />, "group members"]);
+    items.push([
+      <Ring key={"o"} color={"#f68330"} />,
+      "runs a service the group can open (marked in the card)",
+    ]);
+  }
   items.push([
     <span
       key={"b"}

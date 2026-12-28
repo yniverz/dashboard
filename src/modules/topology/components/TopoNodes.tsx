@@ -65,7 +65,7 @@ export type CardService = {
   domain: string;
   /** Ports of its targets on this node (or the L4 mode). */
   port: string;
-  access: "sso" | "password" | "open" | "mixed" | "l4";
+  access: "netbird" | "sso" | "password" | "open" | "mixed" | "l4";
   /** Bytes in the current window. */
   live: number;
   /** Part of the current selection. */
@@ -86,6 +86,7 @@ export type CardNodeData = {
 };
 
 const ACCESS_DOT: Record<CardService["access"], string> = {
+  netbird: "bg-netbird-400",
   sso: "bg-sky-400",
   mixed: "bg-yellow-400",
   l4: "bg-purple-400",
@@ -93,6 +94,7 @@ const ACCESS_DOT: Record<CardService["access"], string> = {
   password: "bg-nb-gray-400",
 };
 const ACCESS_TITLE: Record<CardService["access"], string> = {
+  netbird: "NetBird only",
   sso: "NetBird SSO",
   mixed: "SSO with open paths",
   l4: "TCP/UDP relay",

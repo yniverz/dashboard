@@ -7,7 +7,7 @@ import { TopoGroup, TopologyInput, TopoPolicy, TopoRule, TopoService, TopoTarget
 
 /* ---------------- services ---------------- */
 
-export type Access = "sso" | "password" | "open" | "mixed" | "l4";
+export type Access = "netbird" | "sso" | "password" | "open" | "mixed" | "l4";
 
 export type ServiceTarget = TopoTarget & { node: string | null };
 
@@ -32,6 +32,7 @@ export function targetNode(model: TopoModel, t: TopoTarget): string | null {
 
 export function accessOf(s: TopoService): Access {
   if (s.mode && s.mode !== "http") return "l4";
+  if (s.private) return "netbird";
   if (!s.sso) return s.password || s.pin ? "password" : "open";
   return s.targets.some((t) => t.access === "bypass") ? "mixed" : "sso";
 }
@@ -73,6 +74,8 @@ export function buildServices(model: TopoModel, services: TopoService[]): Servic
 export const accessLabel = (s: ServiceView) =>
   s.access === "l4"
     ? s.mode.toUpperCase()
+    : s.access === "netbird"
+    ? "NETBIRD"
     : s.access === "sso"
     ? "SSO"
     : s.access === "password"
@@ -80,6 +83,45 @@ export const accessLabel = (s: ServiceView) =>
     : s.access === "mixed"
     ? "MIXED"
     : "OPEN";
+
+/**
+ * Groups a service is limited to: the peer's groups for NetBird-only services, the user's groups
+ * for SSO. null = not limited by group (no NetBird auth, L4, or SSO for every signed-in user).
+ */
+export function serviceGroups(s: TopoService): string[] | null {
+  if (s.mode && s.mode !== "http") return null;
+  if (s.private) return s.accessGroups; // empty = nobody, the server refuses
+  return s.sso && s.ssoGroups.length ? s.ssoGroups : null;
+}
+
+export type GroupServices<S> = {
+  /** Services that name the group. */
+  own: S[];
+  /** Services that name the group "All", which every peer is in. */
+  viaAll: S[];
+  /** SSO without a group list: every signed-in user. */
+  anyUser: S[];
+  /** Web services without NetBird auth (own login, password or none). */
+  open: S[];
+};
+
+/** Which web services the members of a group can open, and why. L4 services know no groups. */
+export function groupServices<S extends TopoService>(
+  services: S[],
+  groups: TopoGroup[],
+  gid: string,
+): GroupServices<S> {
+  const all = groups.find((g) => g.name === "All")?.id;
+  const out: GroupServices<S> = { own: [], viaAll: [], anyUser: [], open: [] };
+  for (const s of [...services].sort((a, b) => a.domain.localeCompare(b.domain))) {
+    if (s.mode && s.mode !== "http") continue;
+    const allowed = serviceGroups(s);
+    if (!allowed) (s.sso ? out.anyUser : out.open).push(s);
+    else if (allowed.includes(gid)) out.own.push(s);
+    else if (all && allowed.includes(all)) out.viaAll.push(s);
+  }
+  return out;
+}
 
 /** Index: "host:port" → services with a target there. */
 export function serviceIndex(sv: ServiceView[]) {
@@ -429,13 +471,14 @@ export function selectorItems(
   const grp = input.groups
     .map((g) => {
       const used = policiesUsingGroup(input.policies, g.id).length;
+      const opens = groupServices(input.services, input.groups, g.id).own.length;
       return {
         t: "grp" as const,
         id: g.id,
         title: g.name,
         meta: `${g.peers.length} peer${g.peers.length === 1 ? "" : "s"} · ${g.resources.length} resource${
           g.resources.length === 1 ? "" : "s"
-        } · used by ${used} polic${used === 1 ? "y" : "ies"}`,
+        } · ${used} polic${used === 1 ? "y" : "ies"} · ${opens} service${opens === 1 ? "" : "s"}`,
       };
     })
     .sort((a, b) => a.title.localeCompare(b.title));

@@ -98,6 +98,8 @@ export type TopoService = {
   status: string;
   sso: boolean;
   ssoGroups: string[];
+  /** NetBird-only services: groups whose peers may open it. */
+  accessGroups: string[];
   password: boolean;
   pin: boolean;
   allowedCidrs: string[];

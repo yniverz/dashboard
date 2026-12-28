@@ -7,6 +7,7 @@ import { buildModel, currentProxyPeers, INTERNET, lanNodeId, placementSummary, p
 import {
   buildServices,
   filterItems,
+  groupServices,
   liveByService,
   policyLegs,
   policyMatches,
@@ -147,6 +148,43 @@ describe("services", () => {
     const ha = sv.find((s) => s.domain === "home.example.com")!;
     const legs = servicePath(model, ha, segs, W, svcOf);
     expect(legs).toContainEqual(expect.objectContaining({ a: proxyNodeId("x-office"), b: "p-gw-b1", live: false }));
+  });
+});
+
+describe("services a group can open", () => {
+  const names = (l: { domain: string }[]) => l.map((s) => s.domain);
+
+  it("lists NetBird-only and SSO services that name the group, and what is open anyway", () => {
+    const a = groupServices(sv, input.groups, "g-admins");
+    expect(names(a.own)).toEqual(["app.example.com", "files.example.com", "notes.example.com", "pbx.example.com"]);
+    expect(names(a.open)).toEqual(["api.example.com", "home.example.com"]); // no L4 services
+    expect(sv.find((s) => s.domain === "notes.example.com")!.access).toBe("netbird");
+    const m = groupServices(sv, input.groups, "g-monitoring");
+    expect(m.own).toEqual([]);
+    expect(names(m.open)).toEqual(names(a.open));
+  });
+
+  it("keeps apart: the group All, SSO without groups, NetBird-only without groups", () => {
+    const base = input.services.find((s) => s.domain === "notes.example.com")!;
+    const list = [
+      { ...base, domain: "all", accessGroups: ["g-all"] },
+      { ...base, domain: "nobody", accessGroups: [] },
+      { ...base, domain: "any-user", private: false, sso: true, ssoGroups: [] },
+      // leftover groups of a mode that is switched off don't count
+      { ...base, domain: "leftover", private: false, accessGroups: ["g-admins"], ssoGroups: ["g-admins"] },
+    ];
+    const a = groupServices(list, input.groups, "g-admins");
+    expect(a.own).toEqual([]);
+    expect(names(a.viaAll)).toEqual(["all"]);
+    expect(names(a.anyUser)).toEqual(["any-user"]);
+    expect(names(a.open)).toEqual(["leftover"]);
+    expect(names(groupServices(list, input.groups, "g-all").own)).toEqual(["all"]);
+  });
+
+  it("shows the number of services in the selector", () => {
+    const items = selectorItems(model, input, sv, {});
+    expect(items.grp.find((g) => g.id === "g-admins")?.meta).toContain("4 services");
+    expect(items.grp.find((g) => g.id === "g-monitoring")?.meta).toContain("0 services");
   });
 });
 
