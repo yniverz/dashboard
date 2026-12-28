@@ -228,8 +228,13 @@ export type TimelineChunk = {
   rows: TimelineRow[];
 };
 
+/** Chunks are asked for once zooming and scrolling pause this long (a zoom passes many steps). */
+const SETTLE_MS = 100;
+
 export type TimelineState = {
-  /** Loaded chunks of the current step, by index. */
+  /** Step of `chunks`: the asked one, or the one shown before while that is still loading. */
+  step: number;
+  /** Loaded chunks of that step, by index. */
   chunks: Map<number, TimelineChunk>;
   /** Oldest data the server has (minute), null = unknown yet. */
   oldest: number | null;
@@ -304,16 +309,20 @@ export function useTimeline(
 
   React.useEffect(() => {
     if (!enabled || unsupported) return;
-    const now = Date.now();
-    for (let idx = first; idx <= last; idx++) {
-      const key = `${step}:${idx}`;
-      const have = store.chunks.get(key);
-      const stale = !!have && idx === newestIdx && live && now - have.at > 55000;
-      if ((have && !stale) || inflight.current.has(key)) continue;
-      // nothing before the oldest data
-      if (store.oldest !== null && (idx + 1) * span < store.oldest) continue;
-      load(idx, key);
-    }
+    const ask = () => {
+      const now = Date.now();
+      for (let idx = first; idx <= last; idx++) {
+        const key = `${step}:${idx}`;
+        const have = store.chunks.get(key);
+        const stale = !!have && idx === newestIdx && live && now - have.at > 55000;
+        if ((have && !stale) || inflight.current.has(key)) continue;
+        // nothing before the oldest data
+        if (store.oldest !== null && (idx + 1) * span < store.oldest) continue;
+        load(idx, key);
+      }
+    };
+    const t = setTimeout(ask, store.chunks.size ? SETTLE_MS : 0);
+    return () => clearTimeout(t);
   }, [enabled, unsupported, step, first, last, newestIdx, live, span, store, tick]);
 
   // still missing a chunk that should be there
@@ -322,13 +331,18 @@ export function useTimeline(
     for (let idx = first; idx <= last && !loading; idx++)
       loading = !store.chunks.has(`${step}:${idx}`) && !(store.oldest !== null && (idx + 1) * span < store.oldest);
 
+  // the curve of the last complete step stays until the new step has loaded
+  const [complete, setComplete] = React.useState(step);
+  if (!loading && complete !== step) setComplete(step);
+  const show = loading ? complete : step;
   const chunks = React.useMemo(() => {
     const m = new Map<number, TimelineChunk>();
-    store.chunks.forEach((c) => c.step === step && m.set(c.idx, c));
+    store.chunks.forEach((c) => c.step === show && m.set(c.idx, c));
     return m;
-  }, [store.chunks, step]);
+  }, [store.chunks, show]);
 
   return {
+    step: show,
     chunks,
     oldest: store.oldest,
     rawSince: store.rawSince,

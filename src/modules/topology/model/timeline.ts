@@ -157,6 +157,19 @@ export function bucketStep(pxPerMinute: number, minPx = 3): number {
   return 1440;
 }
 
+/** Band centre after zooming from `from` to `to` px per minute so the minute `dx` px beside it stays put. */
+export const zoomedCentre = (centre: number, dx: number, from: number, to: number) =>
+  centre + dx / from - dx / to;
+
+/** Which way a wheel gesture goes: it keeps its axis until the other one clearly takes over. */
+export function wheelAxis(prev: "x" | "y" | null, dx: number, dy: number): "x" | "y" {
+  const x = Math.abs(dx);
+  const y = Math.abs(dy);
+  if (prev === "x") return y > 2 * x ? "y" : "x";
+  if (prev === "y") return x > 2 * y ? "x" : "y";
+  return x > y ? "x" : "y";
+}
+
 /** Seconds after a report window closes until its rows are stored (send + receive). */
 export const REPORT_DELIVERY_S = 15;
 

@@ -12,6 +12,8 @@ import {
   siteSeries,
   tickStep,
   visibleMax,
+  wheelAxis,
+  zoomedCentre,
 } from "./timeline";
 import { buildSegments, minuteRange, Segment } from "./traffic";
 
@@ -122,6 +124,24 @@ describe("time strip series", () => {
     expect(byteGridlines(36e6, 52)).toEqual([1e5, 1e6, 1e7]);
     expect(byteGridlines(1000, 52)).toEqual([10, 100, 1000]);
     expect(byteGridlines(0, 52)).toEqual([]);
+  });
+
+  it("zooms around the cursor: the minute under it keeps its place", () => {
+    const at = (centre: number, dx: number, ppm: number) => centre + dx / ppm;
+    for (const [dx, from, to] of [[-300, 8, 20], [250, 8, 0.5], [0, 8, 100]]) {
+      const c = zoomedCentre(1000, dx, from, to);
+      expect(at(c, dx, to)).toBeCloseTo(at(1000, dx, from), 9);
+    }
+    expect(zoomedCentre(1000, 0, 8, 100)).toBe(1000);
+  });
+
+  it("keeps a wheel gesture on its axis until the other clearly takes over", () => {
+    expect(wheelAxis(null, 5, 3)).toBe("x");
+    expect(wheelAxis(null, 3, 5)).toBe("y");
+    expect(wheelAxis("x", 3, 5)).toBe("x");
+    expect(wheelAxis("x", 2, 5)).toBe("y");
+    expect(wheelAxis("y", 5, 3)).toBe("y");
+    expect(wheelAxis("y", 9, 3)).toBe("x");
   });
 
   it("lays out ruler ticks like a tape measure", () => {

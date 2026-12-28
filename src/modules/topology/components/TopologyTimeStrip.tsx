@@ -20,6 +20,8 @@ import {
   tickStep,
   tzOffsetMinutes,
   visibleMax,
+  wheelAxis,
+  zoomedCentre,
 } from "../model/timeline";
 import { formatBytes, Segment } from "../model/traffic";
 import { CHUNK_BUCKETS, useTimeline } from "../useTopologyData";
@@ -34,6 +36,9 @@ const FADE_MIN = 72;
 const FADE_SHARE = 0.12;
 const FADE_MAX = 220;
 const fadeWidth = (w: number) => Math.min(FADE_MAX, Math.max(FADE_MIN, w * FADE_SHARE));
+/** A wheel gesture ends after this pause (ms); zooming waits longer, so a short rest doesn't snap the tape. */
+const REST_PAN = 140;
+const REST_ZOOM = 350;
 const SNAP = "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)";
 /** Zoom range in px per minute: about 2 weeks … 6 minutes across 1600 px. */
 const PPM_MIN = 0.07;
@@ -111,7 +116,9 @@ export function TopologyTimeStrip({
   const tapeRef = React.useRef<SVGGElement>(null);
   const [width, setWidth] = React.useState(0);
   const [ppmStored, setPpm] = useLocalStorage<number>(ZOOM_KEY, PPM_DEFAULT);
-  const ppm = clamp(Number(ppmStored) || PPM_DEFAULT, PPM_MIN, PPM_MAX);
+  /** Zoom while a wheel gesture runs; stored when it ends. */
+  const [gesturePpm, setGesturePpm] = React.useState<number | null>(null);
+  const ppm = clamp(gesturePpm ?? (Number(ppmStored) || PPM_DEFAULT), PPM_MIN, PPM_MAX);
   const [hover, setHover] = React.useState<{ u: number; x: number } | null>(null);
   const [dragging, setDragging] = React.useState(false);
   /** Window end while a gesture runs (the page catches up in a transition). */
@@ -135,27 +142,38 @@ export function TopologyTimeStrip({
   const shown = gestureEnd ?? end;
 
   /* ---------- data: chunks around what is visible ---------- */
-  const step = bucketStep(ppm);
+  const wanted = bucketStep(ppm);
   const half = width ? width / (2 * ppm) : 60;
   const centre = centreOf(shown);
   // quantised so the curve is rebuilt only every few buckets of scrolling
-  const q = step * 40;
+  const q = wanted * 40;
   const drawFrom = Math.floor((centre - half * 1.6) / q) * q;
   const nowMin = Math.floor(nowAt);
-  const drawTo = Math.min(Math.ceil((centre + half * 1.6) / q) * q, Math.ceil((nowMin + 1) / step) * step);
-  const tl = useTimeline(enabled, step, drawFrom - step * CHUNK_BUCKETS * 0.25, drawTo, newest, live);
+  const drawTo = Math.min(Math.ceil((centre + half * 1.6) / q) * q, Math.ceil((nowMin + 1) / wanted) * wanted);
+  const tl = useTimeline(enabled, wanted, drawFrom - wanted * CHUNK_BUCKETS * 0.25, drawTo, newest, live);
+  /** Bucket size of the drawn curve (the previous one while a new zoom level loads). */
+  const step = tl.step;
   /** Oldest minute that can be reached. */
   const lowest = Math.min(rawFrom, tl.unsupported || tl.oldest === null ? rawFrom : tl.oldest);
 
   const series = React.useMemo(() => {
     const rows = [];
+    let from = drawFrom;
+    let to = drawTo;
+    if (step !== wanted && tl.chunks.size) {
+      // another zoom level's buckets: on their own grid, and only where they are loaded
+      const idx = Array.from(tl.chunks.keys());
+      const size = step * CHUNK_BUCKETS;
+      from = Math.max(Math.floor(drawFrom / step) * step, Math.min(...idx) * size);
+      to = Math.max(from, Math.min(Math.ceil(drawTo / step) * step, (Math.max(...idx) + 1) * size));
+    }
     for (const c of tl.chunks.values()) {
       const c0 = c.idx * step * CHUNK_BUCKETS;
       if (c0 + step * CHUNK_BUCKETS <= drawFrom || c0 >= drawTo) continue;
       rows.push(...c.rows);
     }
-    return bucketSeries(model, rows, drawFrom, drawTo, step, { segs, from: rawFrom });
-  }, [tl.chunks, model, drawFrom, drawTo, step, segs, rawFrom]);
+    return bucketSeries(model, rows, from, to, step, { segs, from: rawFrom });
+  }, [tl.chunks, model, drawFrom, drawTo, step, wanted, segs, rawFrom]);
 
   const xc = (u: number) => (u - newest) * ppm; // tape coordinates, 0 = now
   // fitted to what is in view (quantised like the curve), not to a peak further along the tape
@@ -198,7 +216,12 @@ export function TopologyTimeStrip({
   const geo = React.useRef({ ppm, newest, lowest, cx, end, onChange, W });
   const view = React.useRef<number | null>(null); // band centre during a gesture
   const lastEmit = React.useRef(end);
+  /** Window end the page was told but hasn't rendered yet (it follows at low priority). */
+  const pending = React.useRef<number | null>(null);
   const placed = React.useRef({ ppm: 0, cx: 0, newest: 0 });
+  /** Zoom a running gesture has asked for (may be ahead of the render). */
+  const zoomAim = React.useRef<number | null>(null);
+  const axis = React.useRef<"x" | "y" | null>(null);
   const wheelEnd = React.useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const place = React.useCallback((u: number, animate: boolean) => {
@@ -211,35 +234,47 @@ export function TopologyTimeStrip({
 
   React.useLayoutEffect(() => {
     geo.current = { ppm, newest, lowest, cx, end, onChange, W };
-    if (view.current !== null || resize) return; // a gesture owns the tape
     const p = placed.current;
+    if (end === pending.current || p.newest !== newest) pending.current = null;
+    if (view.current !== null) {
+      // a gesture owns the tape; a new zoom level puts it where the gesture wants it
+      if (p.ppm !== ppm) {
+        placed.current = { ppm, cx, newest };
+        place(view.current, false);
+      }
+      return;
+    }
+    if (resize) return;
     // only a change of the window animates; size, zoom and the clock jump
     const animate = p.ppm === ppm && p.cx === cx && p.newest === newest;
     placed.current = { ppm, cx, newest };
-    place(centreOf(end), animate);
+    place(centreOf(pending.current ?? end), animate);
   }, [ppm, cx, newest, lowest, end, onChange, W, place, centreOf, width, resize]);
 
-  const gestureTo = React.useCallback(
+  /** Moves the band's centre during a gesture (without the tape) and tells the page. */
+  const aim = React.useCallback(
     (u: number) => {
       const s = geo.current;
       const c = clamp(u, centreOf(s.lowest + s.W - 1), centreOf(s.newest));
       view.current = c;
-      place(c, false);
       const e = clamp(Math.round(c - 1 + s.W / 2), s.lowest, s.newest);
       if (e !== lastEmit.current) {
         lastEmit.current = e;
+        pending.current = e;
         setGestureEnd(e);
         // the map re-renders at low priority, so the tape never waits for it;
         // going live (re)opens the stream, so that waits for the release
         if (e < s.newest) React.startTransition(() => s.onChange(e));
       }
+      return c;
     },
-    [place, centreOf],
+    [centreOf],
   );
+  const gestureTo = React.useCallback((u: number) => place(aim(u), false), [aim, place]);
   const gestureStart = React.useCallback(() => {
     if (view.current === null) {
-      view.current = centreOf(geo.current.end);
-      lastEmit.current = geo.current.end;
+      lastEmit.current = pending.current ?? geo.current.end;
+      view.current = centreOf(lastEmit.current);
     }
     return view.current;
   }, [centreOf]);
@@ -247,11 +282,31 @@ export function TopologyTimeStrip({
     if (view.current === null) return;
     view.current = null;
     setGestureEnd(null);
+    if (zoomAim.current !== null) {
+      setPpm(zoomAim.current);
+      setGesturePpm(null);
+      zoomAim.current = null;
+    }
     place(centreOf(lastEmit.current), true);
     const s = geo.current;
     if (lastEmit.current >= s.newest) s.onChange(s.newest);
-  }, [place, centreOf]);
+  }, [place, centreOf, setPpm]);
 
+  /** Zooms so that the time at tape position x (px) stays where it is; the tape follows on render. */
+  const zoomAt = React.useCallback(
+    (f: number, x: number) => {
+      const s = geo.current;
+      const c = gestureStart();
+      const from = zoomAim.current ?? s.ppm;
+      const to = clamp(from * f, PPM_MIN, PPM_MAX);
+      if (to === from) return;
+      zoomAim.current = to;
+      setGesturePpm(to);
+      aim(zoomedCentre(c, x - s.cx, from, to));
+    },
+    [aim, gestureStart],
+  );
+  /** Buttons and keys zoom around the band. */
   const zoomBy = React.useCallback(
     (f: number) => setPpm(clamp(geo.current.ppm * f, PPM_MIN, PPM_MAX)),
     [setPpm],
@@ -262,27 +317,40 @@ export function TopologyTimeStrip({
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      // pinch on a trackpad, or ctrl/cmd + wheel: zoom around the band
-      if (e.ctrlKey || e.metaKey) {
-        zoomBy(Math.exp(-e.deltaY * (e.deltaMode ? 0.15 : 0.01)));
+      const pinch = e.ctrlKey || e.metaKey;
+      // shift + wheel scrolls sideways (most browsers already swap the axes themselves)
+      const swap = e.shiftKey && !e.deltaX;
+      const dx = swap ? e.deltaY : e.deltaX;
+      const dy = swap ? 0 : e.deltaY;
+      axis.current = pinch ? "y" : wheelAxis(axis.current, dx, dy);
+      // two steps: when the page was busy, wheel events queued meanwhile come before the second
+      clearTimeout(wheelEnd.current);
+      wheelEnd.current = setTimeout(
+        () => {
+          wheelEnd.current = setTimeout(() => {
+            axis.current = null;
+            gestureDone();
+          }, 30);
+        },
+        (axis.current === "y" ? REST_ZOOM : REST_PAN) - 30,
+      );
+      if (axis.current === "y") {
+        // up/down (or a pinch): zoom around the cursor
+        const speed = e.deltaMode ? 0.15 : pinch ? 0.01 : 0.004;
+        zoomAt(Math.exp(-dy * speed), e.clientX - el.getBoundingClientRect().left);
         return;
       }
+      // sideways: along the tape, 1:1 with the fingers; wheel notches one bucket each
       const s = geo.current;
-      const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
-      const d = sideways ? e.deltaX : e.deltaY;
-      // wheel notches: one bucket each; trackpads (pixel deltas): 1:1 with the fingers
-      const notch = e.deltaMode !== 0 || (!sideways && Math.abs(d) >= 50);
-      const minutes = notch ? Math.sign(d) * bucketStep(s.ppm, 12) : d / s.ppm;
+      const minutes = e.deltaMode ? Math.sign(dx) * bucketStep(s.ppm, 12) : dx / s.ppm;
       gestureTo(gestureStart() + minutes);
-      clearTimeout(wheelEnd.current);
-      wheelEnd.current = setTimeout(gestureDone, 140);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       el.removeEventListener("wheel", onWheel);
       clearTimeout(wheelEnd.current);
     };
-  }, [gestureTo, gestureStart, gestureDone, zoomBy]);
+  }, [gestureTo, gestureStart, gestureDone, zoomAt]);
 
   const jump = (e: number) => onChange(clamp(e, lowest + W - 1, newest));
   const onKey = (e: React.KeyboardEvent) => {
@@ -418,7 +486,7 @@ export function TopologyTimeStrip({
         </span>
         <div className={"flex shrink-0 items-center overflow-hidden rounded-md border border-nb-gray-800"}>
           {([false, true] as const).map((zin) => {
-            const title = zin ? "Zoom in (pinch, or ctrl + scroll)" : "Zoom out (pinch, or ctrl + scroll)";
+            const title = zin ? "Zoom in (scroll up or pinch: at the cursor)" : "Zoom out (scroll down or pinch: at the cursor)";
             const I = zin ? PlusIcon : MinusIcon;
             return (
               <button
@@ -448,7 +516,7 @@ export function TopologyTimeStrip({
         )}
         tabIndex={0}
         role={"slider"}
-        aria-label={"Replay position – drag, scroll or use the arrow keys; pinch or +/- to zoom"}
+        aria-label={"Replay position – drag, scroll sideways or use the arrow keys; scroll up and down, pinch or +/- to zoom"}
         aria-valuemin={lowest}
         aria-valuemax={newest}
         aria-valuenow={shown}
