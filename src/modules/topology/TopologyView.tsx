@@ -441,6 +441,9 @@ export function TopologyView({
   const selNode = pick?.t === "peer" ? pick.id : node;
 
   /* ---------- React Flow nodes ---------- */
+  // Every node carries its size as `measured`: these objects are new on each step of the time
+  // strip, and React Flow hides a new object without it (and its lines) until it has measured
+  // the card again – the map then blinked now and then while scrubbing.
   const rfNodes = React.useMemo<Node[]>(() => {
     const out: Node[] = [];
     for (const b of layout.boxes) {
@@ -454,6 +457,7 @@ export function TopologyView({
         className: "topo-box",
         position: { x: b.x, y: b.y },
         style: { width: b.w, height: b.h },
+        measured: { width: b.w, height: b.h },
         selectable: false,
         draggable: false,
         focusable: false,
@@ -489,6 +493,7 @@ export function TopologyView({
           parentId: b.id,
           position: { x: b.lan.x, y: b.lan.y },
           style: { width: b.lan.w, height: b.lan.h },
+          measured: { width: b.lan.w, height: b.lan.h },
           selectable: false,
           draggable: false,
           focusable: false,
@@ -556,6 +561,7 @@ export function TopologyView({
         parentId: r.box,
         position: { x: r.x, y: r.y },
         style: { width: r.w, height: r.h },
+        measured: { width: r.w, height: r.h },
         draggable: false,
         data,
       });
