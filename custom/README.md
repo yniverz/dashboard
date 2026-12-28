@@ -75,8 +75,8 @@ Built only from NetBird data, no hand-made placement:
 - **Traffic**: edges between nodes for the selected two-minute window, width = bytes, dash
   speed = connections, red = only drops; traffic a routing peer forwarded to a non-peer is
   drawn through it. "Quiet group" greys out traffic whose sources are all in that group.
-  Live follows the newest minute (stream, or a refresh every minute); the slider replays
-  the last hour.
+  Live follows the newest minute (stream, or a refresh every minute); the time strip replays
+  older windows: swipe sideways or drag to move, swipe up/down or pinch to zoom at the cursor.
 
 Code: `model/` = pure functions with unit tests (`model/model.test.ts`, synthetic account in
 `fixtures/synthetic.ts`), `components/` = React Flow nodes/edges, selector, details panel,
