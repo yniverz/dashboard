@@ -165,6 +165,7 @@ export function syntheticApi(now: number = Date.now()) {
     svc("s-files", "files.example.com", "office.proxy.example.net", [tgt("10.20.4.185", 3000), tgt("10.20.4.185", 3000, { path: "/public", access_action: "bypass" })], sso),
     svc("s-pbx", "pbx.example.com", "office.proxy.example.net", [tgt("10.30.1.82", 443, { protocol: "https" })], sso),
     svc("s-ha", "home.example.com", "office.proxy.example.net", [tgt("10.30.1.100", 8123)]),
+    svc("s-notes", "notes.example.com", "office.proxy.example.net", [tgt("10.20.4.181", 3010)], { private: true, access_groups: ["g-admins"] }),
     svc("s-api", "api.example.com", "office.proxy.example.net", [tgt("203.0.113.80", 443, { protocol: "https", target_id: undefined, options: { direct_upstream: true } })]),
     svc("s-siem-b", "siem-agent.branch.proxy.example.net", "branch.proxy.example.net", [tgt("10.20.4.21", 1514, { protocol: "tcp" })], { mode: "tcp", listen_port: 1514, access_restrictions: { allowed_cidrs: ["10.30.0.0/16"] } }),
     svc("s-siem-l", "siem-agent.lab.proxy.example.net", "lab.proxy.example.net", [tgt("10.20.4.21", 1514, { protocol: "tcp" })], { mode: "tcp", listen_port: 1514, access_restrictions: { allowed_cidrs: ["192.168.50.0/24"] } }),

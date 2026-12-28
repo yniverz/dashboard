@@ -87,6 +87,14 @@ export const GroupSelected: Story = {
   },
 };
 
+export const GroupWithServices: Story = {
+  play: async () => {
+    await ready();
+    await pick("admins", "grp");
+    await screen.findByTestId("topo-group-services");
+  },
+};
+
 export const PeerWhyItIsHere: Story = {
   play: async () => {
     await ready();

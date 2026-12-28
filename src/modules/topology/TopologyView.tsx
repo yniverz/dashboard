@@ -54,6 +54,7 @@ import { Drawn, drawRoute, makeRouter, nudge, Pt } from "./model/route";
 import {
   buildServices,
   groupNodes,
+  groupServices,
   Leg,
   liveByService,
   Pick,
@@ -398,6 +399,8 @@ export function TopologyView({
     let legs: Leg[] = [];
     let policy: ReturnType<typeof policyLegs> | undefined;
     let box: string | null = null;
+    /** Services the picked group can open. */
+    const opens = new Set<string>();
     if (pick?.t === "svc") {
       const s = services.find((x) => x.id === pick.id);
       if (s) legs = servicePath(model, s, winSegs, w, winServicesOf);
@@ -414,6 +417,15 @@ export function TopologyView({
         cls[id] = "mem";
         ids.add(id);
       }
+      const access = groupServices(services, input.groups, pick.id);
+      for (const s of [...access.own, ...access.viaAll]) {
+        opens.add(s.id);
+        for (const t of s.tg) {
+          if (!t.node) continue;
+          cls[t.node] = cls[t.node] ?? "dst";
+          ids.add(t.node);
+        }
+      }
     } else if (pick?.t === "net") {
       for (const n of Object.values(model.nodes))
         if (n.siteId === pick.id) ids.add(n.id);
@@ -423,8 +435,8 @@ export function TopologyView({
       ids.add(l.a);
       ids.add(l.b);
     }
-    return { ids, cls, legs, policy, box, active: !!pick && pick.t !== "peer" };
-  }, [pick, services, model, winSegs, w, winServicesOf, input.policies, groupsById]);
+    return { ids, cls, legs, policy, box, opens, active: !!pick && pick.t !== "peer" };
+  }, [pick, services, model, winSegs, w, winServicesOf, input.policies, input.groups, groupsById]);
 
   const selNode = pick?.t === "peer" ? pick.id : node;
 
@@ -511,7 +523,14 @@ export function TopologyView({
           : n.conn ?? n.sub
         : n.sub;
       const extra = chipExtra(n.id);
-      const all = extra ? [...(servicesAt.get(n.id) ?? [])].sort((a, b) => a.domain.localeCompare(b.domain)) : [];
+      const all = extra
+        ? [...(servicesAt.get(n.id) ?? [])].sort(
+            (a, b) =>
+              // what the picked group can open first, so it isn't hidden behind "+N more"
+              Number(selection.opens.has(b.id)) - Number(selection.opens.has(a.id)) ||
+              a.domain.localeCompare(b.domain),
+          )
+        : [];
       const listed = all.length > MAX_CHIPS ? all.slice(0, MAX_CHIPS) : all;
       const data: CardNodeData = {
         node: n,
@@ -527,7 +546,7 @@ export function TopologyView({
             : Array.from(new Set(sv.tg.filter((t) => t.node === n.id).map((t) => `:${t.port}`))).join(" "),
           access: sv.access,
           live: live$[sv.domain] ?? 0,
-          picked: pick?.t === "svc" && pick.id === sv.id,
+          picked: (pick?.t === "svc" && pick.id === sv.id) || selection.opens.has(sv.id),
         })),
         more: all.length - listed.length,
       };

@@ -69,7 +69,9 @@ Built only from NetBird data, no hand-made placement:
   orange, pairs drawn through routing peers for LAN destinations (only the matching traffic
   when there are more than 40 pairs); traffic is matched by the reporter's rule ID when given,
   else by groups (a host inside a destination subnet resource counts), protocol and port.
-  Group = members highlighted + the policies using it.
+  Group = members highlighted + the services it can open (cards and chips marked; NetBird-only
+  services by the peer's groups, SSO by the user's groups; services open to every signed-in user
+  or to everyone are listed folded) + the policies using it.
 - **Traffic**: edges between nodes for the selected two-minute window, width = bytes, dash
   speed = connections, red = only drops; traffic a routing peer forwarded to a non-peer is
   drawn through it. "Quiet group" greys out traffic whose sources are all in that group.
