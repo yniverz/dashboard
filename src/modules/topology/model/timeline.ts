@@ -169,17 +169,40 @@ export const completeMinute = (nowMs: number, intervalS = 60) =>
 
 /** Local UTC offset in minutes (so ticks fall on local hours and midnights). */
 export const tzOffsetMinutes = (atMs = Date.now()) => -new Date(atMs).getTimezoneOffset();
-/**
- * Log scale for bytes (0 → 0, max → 1), so a site with a few kB stays visible
- * next to one with many MB.
- */
-export const logShare = (v: number, max: number) =>
-  v <= 0 || max <= 0 ? 0 : Math.log10(1 + v) / Math.log10(1 + max);
+/** The strip's height covers about this ratio; less than max / SCALE_RANGE runs into the base line. */
+const SCALE_RANGE = 3000;
 
-/** Reference lines for the log scale: 1 kB, 1 MB, 1 GB … up to max. */
-export function byteGridlines(max: number): number[] {
+/**
+ * Height of a byte count on the strip, 0..1: logarithmic near max, linear towards 0. Linear alone
+ * lets one backup flatten every other site; a log scale from 1 byte spends most of the height on
+ * bytes and kB. Here the height goes to the 3-4 powers of ten below max.
+ */
+export const byteShare = (v: number, max: number) =>
+  v <= 0 || max <= 0 ? 0 : Math.log1p((v / max) * SCALE_RANGE) / Math.log1p(SCALE_RANGE);
+
+/** Largest single value (one site, one bucket) in the minutes [from, to). */
+export function visibleMax(s: BucketSeries, from: number, to: number): number {
+  const a = Math.max(0, Math.floor((from - s.from) / s.step));
+  const b = Math.ceil((to - s.from) / s.step);
+  let max = 0;
+  for (const row of s.values)
+    for (let i = a; i < Math.min(b, row.length); i++) if (row[i] > max) max = row[i];
+  return max;
+}
+
+/** Reference lines: powers of ten up to max with room for a label (`px` = height of max). */
+export function byteGridlines(max: number, px: number, gap = 12): number[] {
   const out: number[] = [];
-  for (let v = 1e3; v <= max; v *= 1e3) out.push(v);
+  if (!(max >= 10)) return out;
+  let above = Infinity;
+  // nudge: log10(1000) may come out just below 3
+  for (let v = 10 ** Math.floor(Math.log10(max) + 1e-9); v >= 10; v /= 10) {
+    const h = byteShare(v, max) * px;
+    if (h < gap * 0.75) break;
+    if (above - h < gap) continue;
+    out.unshift(v);
+    above = h;
+  }
   return out;
 }
 
