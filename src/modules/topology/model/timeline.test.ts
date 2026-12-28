@@ -4,13 +4,14 @@ import { buildInput, toFlow } from "./adapters";
 import { buildModel } from "./placement";
 import {
   byteGridlines,
+  byteShare,
   completeMinute,
   countsOnce,
-  logShare,
   OUTSIDE_KEY,
   rulerTicks,
   siteSeries,
   tickStep,
+  visibleMax,
 } from "./timeline";
 import { buildSegments, minuteRange, Segment } from "./traffic";
 
@@ -100,13 +101,27 @@ describe("time strip series", () => {
     expect(tickStep(1)).toBe(60);
   });
 
-  it("keeps small sites visible on the log scale", () => {
-    expect(logShare(0, 1e6)).toBe(0);
-    expect(logShare(1e6, 1e6)).toBe(1);
-    expect(logShare(2e3, 9e6)).toBeGreaterThan(0.4);
-    expect(logShare(5, 0)).toBe(0);
-    expect(byteGridlines(9e6)).toEqual([1e3, 1e6]);
-    expect(byteGridlines(500)).toEqual([]);
+  it("spends the height on the powers of ten below max, not on bytes and kB", () => {
+    expect(byteShare(0, 1e6)).toBe(0);
+    expect(byteShare(1e6, 1e6)).toBe(1);
+    expect(byteShare(5, 0)).toBe(0);
+    expect(byteShare(1e3, 1e9)).toBeLessThan(0.01);
+    expect(byteShare(45e6, 1.1e9)).toBeGreaterThan(0.5);
+    expect(byteShare(45e6, 1.1e9)).toBeLessThan(0.7);
+  });
+
+  it("fits the scale to the largest single line in view", () => {
+    const s = { from: 100, to: 130, step: 10, keys: [], values: [[900, 5, 7], [1, 6, 2]], totals: [], max: 901 };
+    expect(visibleMax(s, 110, 130)).toBe(7);
+    expect(visibleMax(s, 0, 500)).toBe(900);
+    expect(visibleMax(s, 130, 200)).toBe(0);
+  });
+
+  it("labels powers of ten where there is room", () => {
+    expect(byteGridlines(1.1e9, 52)).toEqual([1e7, 1e8, 1e9]);
+    expect(byteGridlines(36e6, 52)).toEqual([1e5, 1e6, 1e7]);
+    expect(byteGridlines(1000, 52)).toEqual([10, 100, 1000]);
+    expect(byteGridlines(0, 52)).toEqual([]);
   });
 
   it("lays out ruler ticks like a tape measure", () => {

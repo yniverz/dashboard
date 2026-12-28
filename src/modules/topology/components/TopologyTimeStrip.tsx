@@ -13,12 +13,13 @@ import {
   bucketSeries,
   bucketStep,
   byteGridlines,
-  logShare,
+  byteShare,
   rulerTicks,
   SiteSeriesKey,
   tickLabel,
   tickStep,
   tzOffsetMinutes,
+  visibleMax,
 } from "../model/timeline";
 import { formatBytes, Segment } from "../model/traffic";
 import { CHUNK_BUCKETS, useTimeline } from "../useTopologyData";
@@ -157,8 +158,9 @@ export function TopologyTimeStrip({
   }, [tl.chunks, model, drawFrom, drawTo, step, segs, rawFrom]);
 
   const xc = (u: number) => (u - newest) * ppm; // tape coordinates, 0 = now
-  const max = series.max;
-  const y = (v: number) => PLOT_H - logShare(v, max) * (PLOT_H - PLOT_TOP);
+  // fitted to what is in view (quantised like the curve), not to a peak further along the tape
+  const max = visibleMax(series, Math.floor((centre - half) / q) * q, Math.ceil((centre + half) / q) * q);
+  const y = (v: number) => PLOT_H - byteShare(v, max) * (PLOT_H - PLOT_TOP);
 
   /* ---------- lines ---------- */
   // complete buckets end at the live edge (newest + 1); the ones after are still being reported
@@ -344,7 +346,7 @@ export function TopologyTimeStrip({
   const notToday = (m: number) => Math.floor((m + tz) / 1440) !== today;
   const range = `${stamp(first, notToday(first))}–${stamp(last + 1, notToday(last + 1) && notToday(first) !== notToday(last + 1))}`;
   const atLive = gestureEnd === null ? live : gestureEnd >= newest;
-  const grid = byteGridlines(max);
+  const grid = byteGridlines(max, PLOT_H - PLOT_TOP);
   const fadeStop = width ? Math.min(0.45, fadeWidth(width) / width) : 0;
   // band while resizing: the tape stays put, the dragged edge follows the pointer
   const bL = resize ? cx + (resize[0] - resize[2]) * ppm : bandL;
@@ -538,7 +540,7 @@ export function TopologyTimeStrip({
               ))}
             </defs>
             <g mask={`url(#${uid}-mask)`}>
-              {/* log-scale reference lines */}
+              {/* reference lines */}
               {grid.map((v) => (
                 <line
                   key={v}
